@@ -124,7 +124,17 @@ def build_toll_list(tollInfo) -> list[Toll]:
         if price.currency_code == "USD"
     ]
 
-async def get_routes(origin: Coordinate, destination: Coordinate) -> list[Candidate]:
+def _waypoint(point: Coordinate) -> routing_v2.Waypoint:
+    return routing_v2.Waypoint(
+        location=routing_v2.Location(lat_lng={"latitude": point.lat, "longitude": point.lng})
+    )
+
+
+async def get_routes(
+    origin: Coordinate,
+    destination: Coordinate,
+    waypoints: list[Coordinate] | tuple[Coordinate, ...] = (),
+) -> list[Candidate]:
     org = routing_v2.Waypoint(
         location=routing_v2.Location(
             lat_lng={"latitude": origin.lat, "longitude": origin.lng}
@@ -139,8 +149,10 @@ async def get_routes(origin: Coordinate, destination: Coordinate) -> list[Candid
     request = routing_v2.ComputeRoutesRequest(
         origin=org,
         destination=dest,
+        intermediates=[_waypoint(w) for w in waypoints],
         travel_mode=routing_v2.RouteTravelMode.DRIVE,
-        compute_alternative_routes=True,
+        # The Routes API returns no alternatives for requests with intermediates.
+        compute_alternative_routes=not waypoints,
         extra_computations=[routing_v2.ComputeRoutesRequest.ExtraComputation.TOLLS],
     )
 
@@ -177,7 +189,7 @@ async def get_routes(origin: Coordinate, destination: Coordinate) -> list[Candid
 
 
 async def generate_candidate_routes(req: OptimizeRequest) -> list[Candidate]:
-    return await get_routes(req.origin, req.destination)
+    return await get_routes(req.origin, req.destination, req.waypoints)
 
 
 def _money(m) -> float:
@@ -227,10 +239,19 @@ def _point_at(
     return interpolate(pts[i], pts[i + 1], (mile - cumulative[i]) / seg) if seg else pts[i]
 
 
+def station_radius_mi(max_detour_mi: float) -> float:
+    """Search-circle radius that still leaves no in-budget station between circles.
+    The default detour budget keeps the original radius; a larger budget widens it."""
+    if max_detour_mi <= MAX_DETOUR_MI:
+        return STATION_RADIUS_MI
+    return math.hypot(STATION_SAMPLE_MI / 2, max_detour_mi / 2) + 0.8
+
+
 # ---------------------------------------------------------------- Places search
 
-_places_cache: dict[tuple[int, int], tuple[float, places_v1.SearchNearbyResponse]] = {}
-_places_inflight: dict[tuple[int, int], asyncio.Task] = {}
+# keyed by (lat cell, lng cell, search radius in miles)
+_places_cache: dict[tuple[int, int, float], tuple[float, places_v1.SearchNearbyResponse]] = {}
+_places_inflight: dict[tuple[int, int, float], asyncio.Task] = {}
 _places_calls: deque[float] = deque()  # monotonic times of recent API calls
 
 
@@ -253,7 +274,9 @@ async def _acquire_places_slot() -> None:
         await asyncio.sleep(60 - (now - _places_calls[0]))
 
 
-async def _search_nearby(cell: tuple[int, int]) -> places_v1.SearchNearbyResponse:
+async def _search_nearby(
+    cell: tuple[int, int], radius_mi: float = STATION_RADIUS_MI
+) -> places_v1.SearchNearbyResponse:
     """One Places call for a grid cell, rate limited, retrying quota/outage errors."""
     center = {"latitude": cell[0] * PLACES_GRID_DEG, "longitude": cell[1] * PLACES_GRID_DEG}
     request = places_v1.SearchNearbyRequest(
@@ -263,7 +286,7 @@ async def _search_nearby(cell: tuple[int, int]) -> places_v1.SearchNearbyRespons
         location_restriction=places_v1.SearchNearbyRequest.LocationRestriction(
             circle=places_v1.Circle(
                 center=center,
-                radius=(STATION_RADIUS_MI + PLACES_SNAP_SLACK_MI) * METERS_PER_MI,
+                radius=(radius_mi + PLACES_SNAP_SLACK_MI) * METERS_PER_MI,
             )
         ),
     )
@@ -287,33 +310,38 @@ async def _search_nearby(cell: tuple[int, int]) -> places_v1.SearchNearbyRespons
     raise AssertionError("unreachable")
 
 
-async def _cached_search(center: tuple[float, float]) -> places_v1.SearchNearbyResponse:
+async def _cached_search(
+    center: tuple[float, float], radius_mi: float = STATION_RADIUS_MI
+) -> places_v1.SearchNearbyResponse:
     """Cached, de-duplicated Places search around `center` (snapped to the grid).
     Concurrent callers for the same cell share one in-flight request; failures
     are never cached."""
     cell = (round(center[0] / PLACES_GRID_DEG), round(center[1] / PLACES_GRID_DEG))
+    key = (*cell, round(radius_mi, 1))
     now = time.monotonic()
-    hit = _places_cache.get(cell)
+    hit = _places_cache.get(key)
     if hit and hit[0] > now:
         return hit[1]
 
-    task = _places_inflight.get(cell)
+    task = _places_inflight.get(key)
     if task is None:
 
         async def fetch():
-            resp = await _search_nearby(cell)
+            resp = await _search_nearby(cell, radius_mi)
             if len(_places_cache) >= PLACES_CACHE_MAX_ENTRIES:
                 _places_cache.pop(next(iter(_places_cache)))  # oldest insertion
-            _places_cache[cell] = (time.monotonic() + PLACES_CACHE_TTL_S, resp)
+            _places_cache[key] = (time.monotonic() + PLACES_CACHE_TTL_S, resp)
             return resp
 
         task = asyncio.create_task(fetch())
-        _places_inflight[cell] = task
-        task.add_done_callback(lambda _t: _places_inflight.pop(cell, None))
+        _places_inflight[key] = task
+        task.add_done_callback(lambda _t: _places_inflight.pop(key, None))
     return await asyncio.shield(task)
 
 
-async def find_gas_stations(c: Candidate) -> list[Station]:
+async def find_gas_stations(
+    c: Candidate, max_detour_mi: float = MAX_DETOUR_MI
+) -> list[Station]:
     """Search for stations in overlapping circles along the whole route and let
     the planner pick; no fuel simulation is needed to decide where to look.
 
@@ -321,6 +349,7 @@ async def find_gas_stations(c: Candidate) -> list[Station]:
     recent. Stations with no price fall back to the flat stub price, "estimated".
     """
     pts = c.points
+    radius = station_radius_mi(max_detour_mi)
 
     cumulative = _cumulative_miles(pts)
 
@@ -336,7 +365,7 @@ async def find_gas_stations(c: Candidate) -> list[Station]:
 
     async def search(center: tuple[float, float]):
         async with sem:
-            return await _cached_search(center)
+            return await _cached_search(center, radius)
 
     # let every search finish (and be cached) even if one fails, so a retry
     # only repeats the failed cells
@@ -351,7 +380,7 @@ async def find_gas_stations(c: Candidate) -> list[Station]:
     stations: dict[str, Station] = {}
     for (center_mile, _), resp in zip(centers, responses):
         # only the vertices near this circle can be a station's closest point
-        reach = STATION_RADIUS_MI + PLACES_SNAP_SLACK_MI + 1
+        reach = radius + PLACES_SNAP_SLACK_MI + 1
         lo = max(0, bisect.bisect_left(cumulative, center_mile - reach) - 1)
         hi = min(len(pts), bisect.bisect_right(cumulative, center_mile + reach) + 1)
         for place in resp.places:
@@ -360,7 +389,7 @@ async def find_gas_stations(c: Candidate) -> list[Station]:
             here = (place.location.latitude, place.location.longitude)
             idx = min(range(lo, hi), key=lambda j: haversine_mi(here, pts[j]))
             off_route = haversine_mi(here, pts[idx])
-            if 2 * off_route > MAX_DETOUR_MI:
+            if 2 * off_route > max_detour_mi:
                 continue
             stations[place.id] = _station_from_place(place, cumulative[idx], off_route)
 
@@ -399,7 +428,9 @@ def _nrel_route_wkt(pts: list[tuple[float, float]], cumulative: list[float]) -> 
     return "LINESTRING(" + ", ".join(f"{lng:.5f} {lat:.5f}" for lat, lng in thinned) + ")"
 
 
-async def find_ev_stations(c: Candidate) -> list[Station]:
+async def find_ev_stations(
+    c: Candidate, max_detour_mi: float = MAX_DETOUR_MI
+) -> list[Station]:
     """Public DC fast chargers within the detour budget of the route, from NREL's
     Alternative Fuel Stations `nearby-route` search (a single call per route).
 
@@ -416,7 +447,7 @@ async def find_ev_stations(c: Candidate) -> list[Station]:
             data={
                 "api_key": settings.nrel_api_key,
                 "route": _nrel_route_wkt(pts, cumulative),
-                "distance": MAX_DETOUR_MI / 2,
+                "distance": max_detour_mi / 2,
                 "fuel_type": "ELEC",
                 "ev_charging_level": "dc_fast",
                 "access": "public",
@@ -437,7 +468,7 @@ async def find_ev_stations(c: Candidate) -> list[Station]:
         here = (st["latitude"], st["longitude"])
         idx = _nearest_vertex(pts, here)
         off_route = haversine_mi(here, pts[idx])
-        if 2 * off_route <= MAX_DETOUR_MI:
+        if 2 * off_route <= max_detour_mi:
             located.append((st, cumulative[idx], off_route))
 
     listed = {st["id"]: parse_ev_price(st.get("ev_pricing")) for st, _, _ in located}
@@ -467,9 +498,10 @@ async def find_ev_stations(c: Candidate) -> list[Station]:
 
 
 async def find_corridor_stations(req: OptimizeRequest, c: Candidate) -> list[Station]:
+    detour = req.options.max_detour_mi
     if req.vehicle.type == "ev":
-        return await find_ev_stations(c)
-    return await find_gas_stations(c)
+        return await find_ev_stations(c, detour)
+    return await find_gas_stations(c, detour)
 
 
 def full_range_mi(v: VehicleInput) -> float:
@@ -587,8 +619,17 @@ async def optimize(req: OptimizeRequest, report: ProgressFn) -> OptimizeResult:
 
     report("optimizing", 0.7)
     routes: list[RouteResult] = []
+    infeasible: list[OptimizationError] = []
     for c in candidates:
-        stops = plan_stops(req, c, stations[c.tag])
+        try:
+            stops = plan_stops(req, c, stations[c.tag])
+        except OptimizationError as exc:
+            # One route with no usable stations (e.g. a remote highway) shouldn't
+            # sink the others; the run only fails if no route works.
+            if exc.code != "no_feasible_route":
+                raise
+            infeasible.append(exc)
+            continue
         energy = energy_cost(req.vehicle, c.distance_mi, stops)
         routes.append(
             RouteResult(
@@ -608,6 +649,9 @@ async def optimize(req: OptimizeRequest, report: ProgressFn) -> OptimizeResult:
                 tolls=c.tolls,
             )
         )
+
+    if not routes:
+        raise infeasible[0]
 
     best = min(routes, key=lambda r: r.cost.total)
     return OptimizeResult(

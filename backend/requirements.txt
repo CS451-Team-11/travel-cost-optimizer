@@ -8,3 +8,4 @@ psycopg[binary]==3.2.10
 google-maps-routing==0.11.2
 google-maps-places==0.9.1
 requests==2.34.2
+PyJWT==2.10.1

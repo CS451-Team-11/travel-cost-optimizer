@@ -1,4 +1,4 @@
-import { City, PassengerProfile, VehicleSpecs } from "./types"
+import { City, VehicleSpecs } from "./types"
 export const CITIES: City[] = [
   {
     id: "los-angeles",
@@ -105,7 +105,3 @@ export function findVehicle(year: string, make: string, model: string) {
     )?.[1] ?? null
   )
 }
-
-// TODO: replace with the user/connections API. Empty until real users exist,
-// so passenger search returns no results.
-export const MOCK_USERS: PassengerProfile[] = []

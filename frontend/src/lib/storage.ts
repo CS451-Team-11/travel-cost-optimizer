@@ -1,6 +1,5 @@
 export const STORAGE_KEYS = {
   auth: "roadtrip.auth",
-  plans: "roadtrip.plans",
 }
 
 export function readStorage<T>(key: string, fallback: T): T {

@@ -15,6 +15,10 @@ routing_v2.RoutesClient = lambda *a, **k: object()
 places_v1.PlacesClient = lambda *a, **k: object()
 
 from app.core.config import settings  # noqa: E402
+
+# app.main refuses to start without a key; tests never call Google, so any value works.
+settings.maps_api_key = settings.maps_api_key or "test-key"
+
 from app.services import optimizer  # noqa: E402
 from tests import factories  # noqa: E402
 

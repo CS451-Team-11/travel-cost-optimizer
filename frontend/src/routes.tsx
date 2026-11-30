@@ -1,12 +1,12 @@
 import { createBrowserRouter, Navigate, Outlet, useLocation } from "react-router"
 import { useAppState } from "./AppState"
-import { LoginScreen } from "./pages/Login"
-import { DashboardScreen } from "./pages/Dashboard"
-import { TripDetailsScreen } from "./pages/TripDetails"
-import { VehicleScreen } from "./pages/Vehicle/VehicleScreen"
-import { ResultsScreen } from "./pages/Results/ResultsScreen"
-import { CostSplitScreen } from "./pages/CostSplit"
-import { NotFoundScreen } from "./pages/NotFound"
+import { LoginScreen } from "./Pages/Login"
+import { DashboardScreen } from "./Pages/Dashboard"
+import { TripDetailsScreen } from "./Pages/TripDetails"
+import { VehicleScreen } from "./Pages/Vehicle/VehicleScreen"
+import { ResultsScreen } from "./Pages/Results/ResultsScreen"
+import { CostSplitScreen } from "./Pages/CostSplit"
+import { NotFoundScreen } from "./Pages/NotFound"
 
 function HomeRedirect() {
   const { username } = useAppState()

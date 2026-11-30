@@ -38,12 +38,17 @@ class OptimizeOptions(CamelModel):
     start_fuel_pct: float = Field(default=100, ge=0, le=100)
     reserve_pct: float = Field(default=10, ge=0, le=50)
     depart_at: datetime | None = None
+    # Round-trip miles a fuel/charging stop may add to the drive.
+    max_detour_mi: float = Field(default=8, ge=1, le=20)
 
 
 class OptimizeRequest(CamelModel):
     origin: Coordinate
     destination: Coordinate
     vehicle: VehicleInput
+    # Stops the driver wants to make, in order. Google returns no alternative
+    # routes when these are set, so the result is a single route.
+    waypoints: list[Coordinate] = Field(default_factory=list, max_length=5)
     options: OptimizeOptions = Field(default_factory=OptimizeOptions)
 
 class Cost(CamelModel):
