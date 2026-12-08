@@ -4,27 +4,27 @@ import { useAppState } from "../../AppState"
 import { Button, Card, Icon, SelectField, Title } from "../../components/ui"
 import { WizardShell } from "../../components/Layout"
 import { useVehicleLookup } from "../../hooks/useVehicleLookup"
-import { MAKES, MODELS_BY_MAKE, YEARS } from "../../mockData"
+import { specsSummary } from "../../lib/format"
 import { TripSummary } from "./TripSummary"
 import { ManualVehicleForm } from "./ManualVehicleForm"
 import { VehicleLookupStatus } from "./VehicleLookupStatus"
 
-const toOptions = (values: string[]) =>
-  values.map((value) => ({ value, label: value }))
+const toOptions = (items: { value: string; label: string }[]) => items
 
 export function VehicleScreen() {
-  const { draft, updateVehicle, acceptFallback } = useAppState()
+  const { draft, updateVehicle } = useAppState()
   const navigate = useNavigate()
   const vehicle = draft.vehicle
   const [manual, setManual] = useState(vehicle.lookupState === "manual")
-  const models = vehicle.make ? (MODELS_BY_MAKE[vehicle.make] ?? []) : []
-
-  useVehicleLookup()
+  const lookup = useVehicleLookup()
+  const { years, makes, models, options } = lookup
+  const listError = years.error || makes.error || models.error || options.error
 
   const change = (field: "year" | "make" | "model", value: string) => {
     const next = {
       ...vehicle,
       [field]: value,
+      variantId: undefined,
       lookupState: "idle" as const,
       specs: null,
     }
@@ -36,9 +36,12 @@ export function VehicleScreen() {
     updateVehicle(next)
   }
 
+  const changeVariant = (variantId: string) =>
+    updateVehicle({ ...vehicle, variantId, lookupState: "idle", specs: null })
+
   const useCatalog = () => {
     setManual(false)
-    updateVehicle({ year: "", make: "", model: "", lookupState: "idle", specs: null })
+    updateVehicle({ year: "", make: "", model: "", variantId: undefined, lookupState: "idle", specs: null })
   }
 
   return (
@@ -62,6 +65,7 @@ export function VehicleScreen() {
                       year: "",
                       make: "",
                       model: "",
+                      variantId: undefined,
                       lookupState: "manual",
                       specs,
                     })
@@ -69,10 +73,7 @@ export function VehicleScreen() {
                 />
                 {vehicle.lookupState === "manual" && vehicle.specs && (
                   <div className="rounded-2xl border border-emerald-100 bg-emerald-50 p-4 text-sm font-semibold text-emerald-700">
-                    Using your specs:{" "}
-                    {vehicle.specs.type === "ev"
-                      ? `${vehicle.specs.rangeMi} mi range · ${vehicle.specs.batteryKwh} kWh battery`
-                      : `${vehicle.specs.mpg} MPG · ${vehicle.specs.tankGal} gal tank`}
+                    Using your specs: {specsSummary(vehicle.specs)}
                   </div>
                 )}
                 <button
@@ -90,7 +91,7 @@ export function VehicleScreen() {
                 label="Year"
                 value={vehicle.year}
                 placeholder="Year"
-                options={toOptions(YEARS)}
+                options={toOptions(years.items)}
                 onChange={(event) => change("year", event.target.value)}
               />
               <SelectField
@@ -98,7 +99,7 @@ export function VehicleScreen() {
                 value={vehicle.make}
                 placeholder="Make"
                 disabled={!vehicle.year}
-                options={toOptions(MAKES)}
+                options={toOptions(makes.items)}
                 onChange={(event) => change("make", event.target.value)}
               />
               <SelectField
@@ -106,13 +107,32 @@ export function VehicleScreen() {
                 value={vehicle.model}
                 placeholder="Model"
                 disabled={!vehicle.make}
-                options={toOptions(models)}
+                options={toOptions(models.items)}
                 onChange={(event) => change("model", event.target.value)}
               />
             </div>
+            {options.items.length > 1 && (
+              <SelectField
+                label="Engine / transmission"
+                value={vehicle.variantId ?? ""}
+                placeholder="Choose your version"
+                options={options.items.map((o) => ({ value: String(o.id), label: o.label }))}
+                onChange={(event) => changeVariant(event.target.value)}
+              />
+            )}
+            {listError && (
+              <p className="text-sm text-rose-600">
+                Couldn’t load the vehicle list. Check your connection, or enter specs
+                manually.
+              </p>
+            )}
             <VehicleLookupStatus
               vehicle={vehicle}
-              onAcceptFallback={acceptFallback}
+              detail={lookup.detail}
+              onConfirmTank={lookup.confirmTank}
+              onEditTank={lookup.editTank}
+              onRetry={lookup.retry}
+              onManual={() => setManual(true)}
             />
                 <button
                   type="button"

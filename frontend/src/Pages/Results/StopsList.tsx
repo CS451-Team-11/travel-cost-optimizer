@@ -1,4 +1,5 @@
 import { Card, Icon, SectionTitle } from "../../components/ui"
+import { priceAgeLabel } from "../../lib/format"
 import type { RouteStop } from "../../types"
 
 const stopStyles = {
@@ -36,7 +37,7 @@ export function StopsList({ stops }: { stops: RouteStop[] }) {
                 {stop.name}
               </span>
               <span className="mt-0.5 block text-xs text-muted-foreground">
-                {stop.detail}
+                {[stop.detail, priceAgeLabel(stop)].filter(Boolean).join(" · ")}
               </span>
             </span>
           </div>

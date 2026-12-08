@@ -41,6 +41,7 @@ interface ApiStop {
   cost: number
   detourMin: number
   priceSource: "live" | "estimated"
+  priceUpdatedAt?: string | null
 }
 
 interface ApiRoute {
@@ -52,6 +53,7 @@ interface ApiRoute {
   polyline: string
   stops: ApiStop[]
   tolls: { name: string; cost: number }[]
+  priceNote?: string | null
 }
 
 interface ApiJob {
@@ -79,12 +81,18 @@ function toRouteStops(route: ApiRoute): RouteStop[] {
       name: stop.name,
       lat: stop.lat,
       lng: stop.lng,
+      ...(stop.priceUpdatedAt
+        ? { priceUpdatedAt: stop.priceUpdatedAt, priceSource: stop.priceSource }
+        : {}),
       location: `Mile ${Math.round(stop.mileMarker)}`,
       detail: [
         `$${stop.price.toFixed(stop.priceUnit === "kWh" ? 2 : 3)}/${stop.priceUnit}`,
         `${stop.amount.toFixed(1)} ${stop.priceUnit} · $${stop.cost.toFixed(2)}`,
         stop.detourMin >= 1 ? `${Math.round(stop.detourMin)} min detour` : "",
-        stop.priceSource === "estimated" ? "estimated price" : "",
+        // A dated price shows its age instead (see priceAgeLabel).
+        stop.priceSource === "estimated" && !stop.priceUpdatedAt
+          ? "estimated price"
+          : "",
       ]
         .filter(Boolean)
         .join(" · "),
@@ -109,6 +117,7 @@ export function toRouteOption(route: ApiRoute): RouteOption {
     totalCost: round(route.cost.total, 2),
     polyline: route.polyline,
     stops: toRouteStops(route),
+    ...(route.priceNote ? { priceNote: route.priceNote } : {}),
   }
 }
 

@@ -70,3 +70,32 @@ describe("toRouteOption", () => {
     expect(option.stops[1].detail).not.toContain("detour")
   })
 })
+
+describe("toRouteOption price details", () => {
+  const stop = { ...route.stops[0], priceUpdatedAt: "2026-12-01T10:00:00Z" }
+
+  it("keeps the price timestamp so its age is right whenever the plan is viewed", () => {
+    const [mapped] = toRouteOption({ ...route, stops: [stop] }).stops
+    expect(mapped.priceUpdatedAt).toBe("2026-12-01T10:00:00Z")
+    expect(mapped.priceSource).toBe("estimated")
+  })
+
+  it("does not also label a dated old price as an estimate", () => {
+    const [mapped] = toRouteOption({ ...route, stops: [stop] }).stops
+    expect(mapped.detail).not.toContain("estimated price")
+  })
+
+  it("still labels an undated estimate", () => {
+    const [mapped] = toRouteOption({ ...route, stops: [{ ...stop, priceUpdatedAt: null }] }).stops
+    expect(mapped.detail).toContain("estimated price")
+    expect(mapped).not.toHaveProperty("priceUpdatedAt")
+  })
+
+  it("passes the price note through, only when there is one", () => {
+    expect(toRouteOption({ ...route, priceNote: "Priced at $3.40/gal." }).priceNote).toBe(
+      "Priced at $3.40/gal.",
+    )
+    expect(toRouteOption({ ...route, priceNote: null })).not.toHaveProperty("priceNote")
+    expect(toRouteOption(route)).not.toHaveProperty("priceNote")
+  })
+})

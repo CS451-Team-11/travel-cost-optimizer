@@ -1,12 +1,18 @@
 import { useState } from "react"
 import { Button, Icon, SelectField, TextField } from "../../components/ui"
-import type { VehicleSpecs, VehicleType } from "../../types"
+import { FUEL_LABELS } from "../../lib/format"
+import type { FuelGrade, VehicleSpecs, VehicleType } from "../../types"
 
 const TYPE_OPTIONS = [
   { value: "gas", label: "Gas" },
   { value: "hybrid", label: "Hybrid" },
   { value: "ev", label: "Electric (EV)" },
 ]
+
+const FUEL_OPTIONS = (Object.keys(FUEL_LABELS) as FuelGrade[]).map((value) => ({
+  value,
+  label: FUEL_LABELS[value],
+}))
 
 // Sanity ranges so a typo (e.g. 320 MPG) can't produce a nonsense estimate.
 const LIMITS = {
@@ -33,6 +39,7 @@ export function ManualVehicleForm({
   onSubmit: (specs: VehicleSpecs) => void
 }) {
   const [type, setType] = useState<VehicleType>(initial?.type ?? "gas")
+  const [fuel, setFuel] = useState<FuelGrade>(initial?.fuel ?? "regular")
   const [values, setValues] = useState<Record<Field, string>>({
     mpg: initial?.mpg?.toString() ?? "",
     tankGal: initial?.tankGal?.toString() ?? "",
@@ -60,7 +67,7 @@ export function ManualVehicleForm({
     onSubmit(
       type === "ev"
         ? { type, rangeMi: parsed.rangeMi, batteryKwh: parsed.batteryKwh }
-        : { type, mpg: parsed.mpg, tankGal: parsed.tankGal },
+        : { type, fuel, mpg: parsed.mpg, tankGal: parsed.tankGal },
     )
   }
 
@@ -68,7 +75,8 @@ export function ManualVehicleForm({
     <div className="space-y-4 rounded-2xl border border-border bg-slate-50/60 p-5">
       <p className="text-sm text-muted-foreground">
         Towing, hauling or driving an RV? Enter your own numbers for an accurate
-        estimate (check your manual or recent fill-ups).
+        estimate (check your manual or recent fill-ups). Stops are only planned
+        at stations that list a price for the fuel you choose.
       </p>
       <div className="grid gap-4 sm:grid-cols-3">
         <SelectField
@@ -81,6 +89,15 @@ export function ManualVehicleForm({
             setErrors({})
           }}
         />
+        {type !== "ev" && (
+          <SelectField
+            label="Fuel"
+            placeholder="Fuel"
+            value={fuel}
+            options={FUEL_OPTIONS}
+            onChange={(event) => setFuel(event.target.value as FuelGrade)}
+          />
+        )}
         {fields.map((field) => (
           <TextField
             key={field}

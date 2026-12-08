@@ -7,7 +7,6 @@ import {
   useMemo,
   useState,
 } from "react"
-import { FALLBACK_SPECS } from "./mockData"
 import * as api from "./lib/api"
 import {
   DraftVehicle,
@@ -58,7 +57,6 @@ interface AppStateValue {
   updateVehicle: (
     vehicle: DraftVehicle | ((current: DraftVehicle) => DraftVehicle),
   ) => void
-  acceptFallback: () => void
   selectRoute: (id: RouteId) => void
   setRoutes: (routes: RouteOption[], selectedRouteId: RouteId) => void
   savePlan: (routes: RouteOption[]) => Promise<TripPlan | null>
@@ -129,16 +127,6 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
           ...current,
           vehicle:
             typeof vehicle === "function" ? vehicle(current.vehicle) : vehicle,
-          routes: [],
-        })),
-      acceptFallback: () =>
-        setDraft((current) => ({
-          ...current,
-          vehicle: {
-            ...current.vehicle,
-            lookupState: "not_found",
-            specs: FALLBACK_SPECS,
-          },
           routes: [],
         })),
       selectRoute: (id: RouteId) =>

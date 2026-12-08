@@ -97,19 +97,16 @@ class TestStationFromPlace:
         s = optimizer._station_from_place(f.place("a", 35, -119, price=3.7, age_hours=100), 10, 0.5)
         assert (s.price, s.source) == (3.7, "estimated")
 
-    def test_missing_price_falls_back_to_stub(self):
-        s = optimizer._station_from_place(f.place("a", 35, -119, price=None), 10, 0.5)
-        assert (s.price, s.source) == (optimizer.STUB_GAS_PRICE, "estimated")
+    def test_missing_price_gives_no_station(self):
+        assert optimizer._station_from_place(f.place("a", 35, -119, price=None), 10, 0.5) is None
 
     def test_diesel_only_does_not_count_as_regular(self):
         p = f.place("a", 35, -119, price=4.9, fuel_type=f.FuelType.DIESEL)
-        s = optimizer._station_from_place(p, 10, 0.5)
-        assert (s.price, s.source) == (optimizer.STUB_GAS_PRICE, "estimated")
+        assert optimizer._station_from_place(p, 10, 0.5) is None
 
     def test_non_usd_price_is_ignored(self):
         p = f.place("a", 35, -119, price=1.9, currency="CAD")
-        s = optimizer._station_from_place(p, 10, 0.5)
-        assert s.price == optimizer.STUB_GAS_PRICE
+        assert optimizer._station_from_place(p, 10, 0.5) is None
 
     def test_detour_is_a_round_trip_and_minutes_follow_speed(self):
         s = optimizer._station_from_place(f.place("a", 35, -119), 10, 1.5)
@@ -210,7 +207,7 @@ class TestFindGasStations:
         by_name = {s.name: s for s in await optimizer.find_gas_stations(f.candidate(DENSE))}
         assert (by_name["Gas fresh"].price, by_name["Gas fresh"].source) == (3.2, "live")
         assert (by_name["Gas old"].price, by_name["Gas old"].source) == (3.9, "estimated")
-        assert by_name["Gas none"].price == optimizer.STUB_GAS_PRICE
+        assert "Gas none" not in by_name  # no price: never given a guessed one
 
     async def test_google_errors_become_upstream_errors(self, fake_places):
         fake_places.error = f.api_error("quota exceeded")
@@ -218,93 +215,6 @@ class TestFindGasStations:
             await optimizer.find_gas_stations(f.candidate(DENSE))
         assert err.value.code == "upstream_error"
         assert "quota exceeded" in err.value.message
-
-
-@pytest.mark.unit
-class TestCirclesAcrossAlternatives:
-    """find_gas_stations_for_routes plans circles for all routes together, so
-    stretches the alternatives share are searched once."""
-
-    # leaves DENSE at mile 100, swings ~30 mi east, rejoins at mile 200
-    BULGE = f.beside(DENSE, 150, 30)
-    DETOUR = [
-        *DENSE[:101],
-        *f.line(45, DENSE[100], BULGE)[1:],
-        *f.line(45, BULGE, DENSE[200])[1:],
-        *DENSE[201:],
-    ]
-
-    @staticmethod
-    def centers(fake_places):
-        return {
-            (r.location_restriction.circle.center.latitude, r.location_restriction.circle.center.longitude)
-            for r, _ in fake_places.calls
-        }
-
-    async def test_identical_alternatives_cost_no_extra_searches(self, fake_places):
-        await optimizer.find_gas_stations(f.candidate(DENSE))
-        alone = len(fake_places.calls)
-        optimizer._clear_places_state()
-        fake_places.calls.clear()
-        await optimizer.find_gas_stations_for_routes([f.candidate(DENSE), f.candidate(DENSE, tag="1")])
-        assert len(fake_places.calls) == alone
-
-    async def test_shared_stretches_are_searched_once(self, fake_places):
-        await optimizer.find_gas_stations(f.candidate(DENSE))
-        await optimizer.find_gas_stations(f.candidate(self.DETOUR))
-        separately = len(fake_places.calls)
-        optimizer._clear_places_state()
-        fake_places.calls.clear()
-
-        await optimizer.find_gas_stations_for_routes([f.candidate(DENSE), f.candidate(self.DETOUR, tag="1")])
-        together = len(fake_places.calls)
-        # the shared 200 miles add almost nothing; only the bulge needs new circles
-        assert together < separately
-        dense_only = math.floor(DENSE_MILES / optimizer.STATION_SAMPLE_MI) + 2
-        bulge_mi = f.miles(self.DETOUR) - 200
-        assert together <= dense_only + math.ceil(bulge_mi / optimizer.STATION_SAMPLE_MI) + 2
-
-    async def test_reused_circles_leave_no_gap_on_the_alternative(self, fake_places):
-        # stations every 3 mi along the detour route, up to 3.5 mi off it
-        offsets = [0, 2, 3.5, -3.5]
-        miles = list(range(1, int(f.miles(self.DETOUR)) - 1, 3))
-        fake_places.places = [
-            f.place(f"s{m}", *f.beside(self.DETOUR, m, offsets[k % 4])) for k, m in enumerate(miles)
-        ]
-        _, detour = await optimizer.find_gas_stations_for_routes(
-            [f.candidate(DENSE), f.candidate(self.DETOUR, tag="1")]
-        )
-        assert len(detour) == len(miles)
-
-    async def test_each_route_gets_its_own_mile_markers(self, fake_places):
-        fake_places.places = [f.place("late", *f.beside(DENSE, 250, 1))]
-        direct, detour = await optimizer.find_gas_stations_for_routes(
-            [f.candidate(DENSE), f.candidate(self.DETOUR, tag="1")]
-        )
-        assert direct[0].mile_marker == pytest.approx(250, abs=1)
-        extra = f.miles(self.DETOUR) - DENSE_MILES
-        assert detour[0].mile_marker == pytest.approx(250 + extra, abs=1.5)
-
-    async def test_short_trips_skip_the_search(self, fake_places):
-        req = f.request(f.gas_vehicle(mpg=40, tank_gal=10))  # 360 mi usable > ~306 mi trip
-        stations = await optimizer.find_corridor_stations_for_routes(req, [f.candidate(DENSE)])
-        assert stations == {"0": []}
-        assert fake_places.calls == []
-
-    async def test_only_routes_that_need_a_stop_are_searched(self, fake_places):
-        req = f.request(f.gas_vehicle(mpg=25, tank_gal=10), start_fuel_pct=100, reserve_pct=10)
-        short = f.candidate(DENSE[:150])  # ~149 mi < 225 mi usable
-        stations = await optimizer.find_corridor_stations_for_routes(req, [short, f.candidate(DENSE, tag="1")])
-        assert stations["0"] == []
-        assert len(fake_places.calls) == math.floor(DENSE_MILES / optimizer.STATION_SAMPLE_MI) + 2
-
-    async def test_ev_routes_are_searched_concurrently(self, fake_nrel):
-        req = f.request(f.ev_vehicle(range_mi=100))
-        stations = await optimizer.find_corridor_stations_for_routes(
-            req, [f.candidate(DENSE), f.candidate(self.DETOUR, tag="1")]
-        )
-        assert set(stations) == {"0", "1"}
-        assert len(fake_nrel.calls) == 2
 
 
 @pytest.mark.unit

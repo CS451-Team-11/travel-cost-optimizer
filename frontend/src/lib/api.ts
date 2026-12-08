@@ -1,4 +1,4 @@
-import type { TripPlan } from "../types"
+import type { CatalogItem, CatalogOption, CatalogVehicle, TripPlan } from "../types"
 import { readStorage, removeStorage, STORAGE_KEYS, writeStorage } from "./storage"
 
 export const API_BASE_URL = (
@@ -158,3 +158,22 @@ export const getSplit = (tripId: string) =>
 // Omit userId to mark your own share paid; the trip owner may pass a member's id.
 export const markPaid = (tripId: string, userId?: number) =>
   request<Split>(`/trips/${tripId}/payments`, json({ userId: userId ?? null }))
+
+// --- vehicle catalog (fueleconomy.gov via our backend) -----------------------
+
+const qs = (params: Record<string, string>) =>
+  `?${new URLSearchParams(params).toString()}`
+
+export const listVehicleYears = () => request<CatalogItem[]>("/vehicles/years")
+
+export const listVehicleMakes = (year: string) =>
+  request<CatalogItem[]>(`/vehicles/makes${qs({ year })}`)
+
+export const listVehicleModels = (year: string, make: string) =>
+  request<CatalogItem[]>(`/vehicles/models${qs({ year, make })}`)
+
+export const listVehicleOptions = (year: string, make: string, model: string) =>
+  request<CatalogOption[]>(`/vehicles/options${qs({ year, make, model })}`)
+
+export const getCatalogVehicle = (id: string | number) =>
+  request<CatalogVehicle>(`/vehicles/${id}`)
