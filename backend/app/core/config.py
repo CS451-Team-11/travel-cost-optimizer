@@ -12,6 +12,9 @@ class Settings(BaseSettings):
     places_requests_per_minute: int = 100  # keep below the SearchNearby per-minute quota
     nrel_api_key: str = "DEMO_KEY"  # DEMO_KEY is heavily rate limited; request a real key
     nrel_base_url: str = "https://developer.nlr.gov/api/alt-fuel-stations/v1"
+    # Optional: powers AI stop recommendations. Without it the rest of the app
+    # works and /recommendations returns 503.
+    anthropic_api_key: str = ""
 
     class Config:
         env_file = ".env"

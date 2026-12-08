@@ -4,6 +4,7 @@ import { useAppState } from "../../AppState"
 import { Button, Card, Icon, Title } from "../../components/ui"
 import { Page, WizardShell } from "../../components/Layout"
 import { optimizeTrip, type OptimizeProgress } from "../../lib/optimizeApi"
+import type { RecommendResult } from "../../lib/recommendApi"
 import { vehicleLabel } from "../../lib/format"
 import type { RouteId } from "../../types"
 import { CostBreakdown } from "./CostBreakdown"
@@ -28,6 +29,11 @@ export function ResultsScreen() {
   const [attempt, setAttempt] = useState(0)
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState("")
+  // AI stop suggestions for one route; shown on this screen only, never saved.
+  const [suggestions, setSuggestions] = useState<{
+    routeId: RouteId
+    result: RecommendResult
+  } | null>(null)
 
   const { trip: draftTrip, vehicle: draftVehicle } = draft
   const needsCalculation = !saved && routes.length === 0
@@ -133,6 +139,8 @@ export function ResultsScreen() {
   const chooseRoute = (id: RouteId) =>
     saved ? setSavedRouteId(id) : selectRoute(id)
   const isEv = vehicle.specs.type === "ev"
+  const routeSuggestions =
+    suggestions?.routeId === route.id ? suggestions.result : null
   const content = (
     <>
       <div className="mb-7 flex flex-col gap-5 md:flex-row md:items-end md:justify-between">
@@ -220,6 +228,7 @@ export function ResultsScreen() {
             destinationLabel={trip.destinationLabel}
             polyline={route.polyline}
             stops={route.stops}
+            recommendations={routeSuggestions?.recommendations}
           />
           <CostSummary
             route={route}
@@ -230,7 +239,15 @@ export function ResultsScreen() {
         </div>
         <div className="space-y-5">
           <StopsList stops={route.stops} />
-          <RecommendedStops />
+          <RecommendedStops
+            key={route.id}
+            route={route}
+            trip={trip}
+            result={routeSuggestions}
+            onResult={(result) =>
+              setSuggestions(result ? { routeId: route.id, result } : null)
+            }
+          />
         </div>
       </div>
     </>

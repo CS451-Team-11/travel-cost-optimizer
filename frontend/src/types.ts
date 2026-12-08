@@ -51,6 +51,7 @@ export interface RouteStop {
   detail: string
   lat?: number
   lng?: number
+  mileMarker?: number // fuel/charging stops; missing on plans saved before it existed
 }
 
 export interface RouteOption {

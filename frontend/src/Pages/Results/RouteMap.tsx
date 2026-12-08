@@ -7,6 +7,7 @@ import {
   useMapsLibrary,
 } from "@vis.gl/react-google-maps"
 import { Card } from "../../components/ui"
+import type { Recommendation } from "../../lib/recommendApi"
 import type { RouteStop } from "../../types"
 
 interface LatLng {
@@ -82,6 +83,7 @@ export function RouteMap({
   destinationLabel,
   polyline,
   stops = [],
+  recommendations = [],
 }: {
   origin: LatLng
   destination: LatLng
@@ -89,6 +91,7 @@ export function RouteMap({
   destinationLabel: string
   polyline?: string
   stops?: RouteStop[]
+  recommendations?: Recommendation[]
 }) {
   return (
     <Card className="relative h-72 overflow-hidden sm:h-80">
@@ -116,6 +119,15 @@ export function RouteMap({
             </AdvancedMarker>
           ),
         )}
+        {recommendations.map((rec) => (
+          <AdvancedMarker
+            key={`rec-${rec.id}`}
+            position={{ lat: rec.lat, lng: rec.lng }}
+            title={`${rec.name} · Mile ${Math.round(rec.mileMarker)} (suggested)`}
+          >
+            <Pin background="#7c3aed" borderColor="#ffffff" glyphColor="#ffffff" />
+          </AdvancedMarker>
+        ))}
         {polyline ? (
           <EncodedPath polyline={polyline} />
         ) : (

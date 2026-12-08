@@ -1,6 +1,7 @@
 """Builders and fake external services shared by the stage tests."""
 
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import requests
 from google.api_core.exceptions import GoogleAPICallError, ResourceExhausted  # noqa: F401
@@ -210,6 +211,21 @@ class FakePlacesClient:
         return places_v1.SearchNearbyResponse(places=found)
 
 
+def attraction(
+    pid, lat, lng, *, rating=4.6, reviews=1200, name=None, kind="Tourist attraction"
+) -> places_v1.Place:
+    """A non-fuel place (attraction, park, hotel) as Nearby Search returns it."""
+    return places_v1.Place(
+        id=pid,
+        display_name={"text": name or f"Place {pid}"},
+        formatted_address=f"{pid} Scenic Dr",
+        location={"latitude": lat, "longitude": lng},
+        rating=rating,
+        user_rating_count=reviews,
+        primary_type_display_name={"text": kind},
+    )
+
+
 def api_error(message="quota exceeded") -> GoogleAPICallError:
     return GoogleAPICallError(message)
 
@@ -254,3 +270,40 @@ class FakeNrel:
 
 def http_error() -> requests.HTTPError:
     return requests.HTTPError("422 Client Error: invalid parameter")
+
+
+# ----------------------------------------------------------------- Claude API
+
+
+def tool_call(name: str, call_id: str, **inputs) -> SimpleNamespace:
+    return SimpleNamespace(type="tool_use", id=call_id, name=name, input=inputs)
+
+
+def text(value: str) -> SimpleNamespace:
+    return SimpleNamespace(type="text", text=value)
+
+
+def reply(*blocks, stop_reason=None) -> SimpleNamespace:
+    """A Messages API response with the given content blocks."""
+    if stop_reason is None:
+        stop_reason = "tool_use" if any(b.type == "tool_use" for b in blocks) else "end_turn"
+    return SimpleNamespace(content=list(blocks), stop_reason=stop_reason)
+
+
+class FakeClaude:
+    """Stands in for AsyncAnthropic: `beta.messages.create` returns the scripted
+    replies in order and records each request (with a snapshot of its messages)."""
+
+    def __init__(self, replies=None, error=None):
+        self.replies = list(replies or [])
+        self.error = error
+        self.calls: list[dict] = []
+        self.beta = SimpleNamespace(messages=SimpleNamespace(create=self._create))
+
+    async def _create(self, **params):
+        self.calls.append({**params, "messages": list(params["messages"])})
+        if self.error:
+            raise self.error
+        if not self.replies:
+            raise AssertionError("FakeClaude ran out of scripted replies")
+        return self.replies.pop(0)
