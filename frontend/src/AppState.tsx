@@ -50,6 +50,11 @@ interface AppStateValue {
   login: (email: string, password: string) => Promise<void>
   register: (email: string, password: string, name: string) => Promise<void>
   logout: () => void
+  updateProfile: (input: {
+    firstName: string
+    lastName: string
+    bio: string
+  }) => Promise<api.Profile>
   joinTrip: (code: string) => Promise<TripPlan>
   replacePlan: (plan: TripPlan) => void
   startNewPlan: () => void
@@ -110,6 +115,17 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       register: async (email: string, password: string, name: string) =>
         setUser(await api.register(email, password, name)),
       logout,
+      updateProfile: async (input: {
+        firstName: string
+        lastName: string
+        bio: string
+      }) => {
+        const profile = await api.updateProfile(input)
+        setUser((current) =>
+          current ? { ...current, name: profile.firstName } : current,
+        )
+        return profile
+      },
       replacePlan: (plan: TripPlan) =>
         setPlans((current) =>
           current.some((p) => p.id === plan.id)

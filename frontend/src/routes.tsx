@@ -6,6 +6,8 @@ import { TripDetailsScreen } from "./Pages/TripDetails"
 import { VehicleScreen } from "./Pages/Vehicle/VehicleScreen"
 import { ResultsScreen } from "./Pages/Results/ResultsScreen"
 import { CostSplitScreen } from "./Pages/CostSplit"
+import { ProfileScreen } from "./Pages/Profile"
+import { SettingsScreen } from "./Pages/Settings"
 import { NotFoundScreen } from "./Pages/NotFound"
 
 function HomeRedirect() {
@@ -49,6 +51,8 @@ export const router = createBrowserRouter([
     Component: AuthGuard,
     children: [
       { path: "/dashboard", Component: DashboardScreen },
+      { path: "/profile", Component: ProfileScreen },
+      { path: "/settings", Component: SettingsScreen },
       { path: "/plans/new/trip", Component: TripDetailsScreen },
       { path: "/plans/new/vehicle", Component: VehicleGuard },
       { path: "/plans/new/results", Component: DraftResultsGuard },

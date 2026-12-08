@@ -121,6 +121,33 @@ export const login = (email: string, password: string) =>
 export const register = (email: string, password: string, name: string) =>
   authenticate("/auth/register", { email, password, name })
 
+export interface Profile {
+  email: string
+  firstName: string
+  lastName: string | null
+  bio: string | null
+}
+
+export const getProfile = () => request<Profile>("/auth/profile")
+
+// Also refreshes the name kept in storage so the header updates after a reload.
+export async function updateProfile(input: {
+  firstName: string
+  lastName: string
+  bio: string
+}): Promise<Profile> {
+  const profile = await request<Profile>("/auth/profile", {
+    method: "PUT",
+    body: JSON.stringify(input),
+  })
+  const auth = loadAuth()
+  if (auth) saveAuth({ ...auth, user: { ...auth.user, name: profile.firstName } })
+  return profile
+}
+
+export const changePassword = (currentPassword: string, newPassword: string) =>
+  request<void>("/auth/change-password", json({ currentPassword, newPassword }))
+
 // --- trips -----------------------------------------------------------------
 
 function toPlan(trip: ApiTrip): TripPlan {

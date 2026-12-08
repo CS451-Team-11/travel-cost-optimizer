@@ -1,4 +1,4 @@
-import { useNavigate, useLocation } from "react-router";
+import { Link, useNavigate, useLocation } from "react-router";
 import { ReactNode } from "react"
 import { AppLogo, Button, Icon } from "./ui";
 import { useAppState } from "../AppState";
@@ -12,12 +12,24 @@ export function AppHeader() {
       <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3 sm:px-6">
         <AppLogo />
         <div className="flex items-center gap-2 sm:gap-3">
-          <span className="hidden text-sm font-semibold text-foreground md:inline">
-            {username}
-          </span>
-          <span className="gradient-primary flex size-9 items-center justify-center rounded-full text-xs font-extrabold text-white">
-            {(username ?? "U").slice(0, 2).toUpperCase()}
-          </span>
+          <Link
+            to="/profile"
+            aria-label="Your profile"
+            className="flex items-center gap-2 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <span className="hidden text-sm font-semibold text-foreground md:inline">
+              {username}
+            </span>
+            <span className="gradient-primary flex size-9 items-center justify-center rounded-full text-xs font-extrabold text-white">
+              {(username ?? "U").slice(0, 2).toUpperCase()}
+            </span>
+          </Link>
+          <Link
+            to="/settings"
+            className="hidden rounded-lg px-3 py-2 text-sm font-semibold text-muted-foreground hover:text-foreground sm:inline"
+          >
+            Settings
+          </Link>
           <Button
             variant="ghost"
             aria-label="Log out"
