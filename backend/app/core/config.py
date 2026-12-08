@@ -6,6 +6,8 @@ class Settings(BaseSettings):
     api_v1_prefix: str = "/api/v1"
     cors_origins: list[str] = ["http://localhost:5173"]
     database_url: str = "postgresql+psycopg://postgres:postgres@localhost:5432/roadtrip_planner"
+    jwt_secret: str = "dev-only-change-me"  # set a long random JWT_SECRET in production
+    access_token_minutes: int = 60 * 24 * 7
     maps_api_key: str = ""
     places_requests_per_minute: int = 100  # keep below the SearchNearby per-minute quota
     nrel_api_key: str = "DEMO_KEY"  # DEMO_KEY is heavily rate limited; request a real key

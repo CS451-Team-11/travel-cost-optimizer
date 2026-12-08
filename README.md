@@ -1,5 +1,4 @@
 
-
 Full-stack app with a FastAPI backend and a React (Vite) frontend.
 
 ## Structure
@@ -7,6 +6,7 @@ Full-stack app with a FastAPI backend and a React (Vite) frontend.
 ```
 backend/   FastAPI app
 frontend/  React app (Vite)
+docs/      project guide for the team (Word) and the overview deck
 ```
 
 ## Run everything locally
@@ -42,6 +42,20 @@ docker compose up -d
 
 This starts Postgres on `localhost:5432` (user/password/db: `postgres`/`postgres`/`roadtrip_planner`).
 
+### Run everything in containers (optional)
+
+```
+MAPS_API_KEY=your-key JWT_SECRET=$(openssl rand -hex 32) docker compose --profile app up --build
+```
+
+Starts Postgres, the API (applies migrations on start) and the built frontend at http://localhost:5173. For day-to-day development use `./dev.sh` instead. `MAPS_API_KEY` is required; the backend refuses to start without it.
+
+## Tests and CI
+
+- Backend: `cd backend && ./venv/bin/pytest` (Google, NREL and the database are faked or use SQLite, so no keys are needed).
+- Frontend: `cd frontend && npm test` (Vitest) and `npm run lint`.
+- GitHub Actions (`.github/workflows/ci.yml`) runs both suites and the frontend build on every push and pull request. After running `npm install` once locally, commit the updated `package-lock.json` so CI and Docker can switch to `npm ci`.
+
 ## Backend
 
 ```
@@ -54,6 +68,16 @@ cp .env.example .env   # then set MAPS_API_KEY (see API keys above)
 ```
 
 API docs: http://localhost:8000/docs
+
+### Accounts, trips and cost splitting
+
+- `POST /api/v1/auth/register`, `/auth/login`, `GET /auth/me`: email + password accounts (token sent as `Authorization: Bearer ...`).
+- `POST/GET /api/v1/trips`: save and list your trips (as owner or as a joined passenger). Each trip gets a 6-character join code.
+- `POST /api/v1/trips/join` with `{ "code": "..." }`: join a friend's trip (max 5 travelers).
+- `GET /api/v1/trips/{id}/split`: equal split of the selected route's total. The trip owner is the driver and fronts the costs; everyone, driver included, pays an equal share.
+- `POST /api/v1/trips/{id}/payments`: mark a share as paid. This only records who has paid; no real money moves.
+
+Set `JWT_SECRET` in `backend/.env` (see `.env.example`). Run `./venv/bin/alembic upgrade head` to create the new tables. Backend tests: `./venv/bin/pytest`.
 
 ### Changing the database schema
 

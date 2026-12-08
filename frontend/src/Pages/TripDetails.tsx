@@ -1,12 +1,19 @@
 import { WizardShell } from "../components/Layout"
 import { useState, type SubmitEvent } from "react"
 import { useNavigate } from "react-router"
-import { Card, Button, Title, Icon, SectionTitle, TextField } from "../components/ui"
+import { Card, Button, Title, Icon, SelectField } from "../components/ui"
 import { PlaceAutocompleteField, type PlaceSelection } from "../components/PlaceAutocompleteField"
 import { useAppState } from "../AppState"
-import { MOCK_USERS } from "../mockData"
-import type { PassengerProfile, TripPlan } from "../types"
+import type { TripPlan } from "../types"
 
+
+const MAX_WAYPOINTS = 5
+const DETOUR_OPTIONS = [
+  { value: "4", label: "Up to 4 miles (stay close to the route)" },
+  { value: "8", label: "Up to 8 miles (recommended)" },
+  { value: "12", label: "Up to 12 miles" },
+  { value: "20", label: "Up to 20 miles (hunt for the lowest price)" },
+]
 
 export function TripDetailsScreen() {
 
@@ -21,52 +28,39 @@ export function TripDetailsScreen() {
     trip.trip.originId && trip.trip.destinationId && !sameCity,
   )
 
-  const [activePassengerSlot, setActivePassengerSlot] = useState<number | null>(
-    null,
-  )
-  const [passengerSearch, setPassengerSearch] = useState("")
-  const invitedPassengers = trip.trip.invitedPassengers ?? []
-  const normalizedPassengerSearch = passengerSearch.trim().toLowerCase()
-  const matchingUsers = MOCK_USERS.filter((user) => {
-    if (!normalizedPassengerSearch) return false
-    const matchesSearch =
-      user.name.toLowerCase().includes(normalizedPassengerSearch) ||
-      user.username.toLowerCase().includes(normalizedPassengerSearch)
-    const isAlreadyInvited = invitedPassengers.some(
-      (passenger, index) =>
-        passenger.id === user.id && index !== activePassengerSlot,
-    )
-    return matchesSearch && !isAlreadyInvited
-  })
+  const travelers = trip.trip.passengers
+  const setTravelers = (count: number) =>
+    setTrip((current) => ({
+      ...current,
+      trip: { ...current.trip, passengers: Math.min(5, Math.max(1, count)) },
+    }))
 
-  const setPassengers = (passengers: PassengerProfile[]) =>
+  const waypoints = trip.trip.waypoints ?? []
+  const [waypointKey, setWaypointKey] = useState(0) // remounting clears the "add a stop" field
+  const addWaypoint = (place: PlaceSelection | null) => {
+    if (!place) return
+    const taken = [trip.trip.originId, trip.trip.destinationId, ...waypoints.map((w) => w.id)]
+    if (!taken.includes(place.placeId))
+      setTrip((current) => ({
+        ...current,
+        trip: {
+          ...current.trip,
+          waypoints: [
+            ...(current.trip.waypoints ?? []),
+            { id: place.placeId, label: place.label, lat: place.lat, lng: place.lng },
+          ].slice(0, MAX_WAYPOINTS),
+        },
+      }))
+    setWaypointKey((key) => key + 1)
+  }
+  const removeWaypoint = (index: number) =>
     setTrip((current) => ({
       ...current,
       trip: {
         ...current.trip,
-        invitedPassengers: passengers,
-        passengers: passengers.length + 1,
+        waypoints: (current.trip.waypoints ?? []).filter((_, i) => i !== index),
       },
     }))
-
-  const openPassengerSearch = (index: number) => {
-    setActivePassengerSlot(index)
-    setPassengerSearch("")
-  }
-
-  const selectPassenger = (index: number, user: PassengerProfile) => {
-    const next = [...invitedPassengers]
-    next[index] = user
-    setPassengers(next.filter(Boolean))
-    setActivePassengerSlot(null)
-    setPassengerSearch("")
-  }
-
-  const removePassenger = (index: number) => {
-    setPassengers(invitedPassengers.filter((_, i) => i !== index))
-    setActivePassengerSlot(null)
-    setPassengerSearch("")
-  }
 
   const setPlace = (
     field: "origin" | "destination",
@@ -97,7 +91,7 @@ export function TripDetailsScreen() {
         <div className="border-b border-border p-6 sm:p-8">
           <Title>Where are you heading?</Title>
           <p className="mt-2 text-sm leading-6 text-muted-foreground">
-            Choose your route and who is coming along. You can refine the route
+            Choose your route and how many are coming along. You can refine the route
             after we calculate it.
           </p>
         </div>
@@ -142,162 +136,97 @@ export function TripDetailsScreen() {
                 }
               />
             </div>
-            <fieldset className="space-y-4">
-              <div className="flex flex-wrap items-end justify-between gap-2">
-                <div>
-                  <legend className="text-sm font-semibold text-foreground">
-                    Who’s coming?
-                  </legend>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    You’re included. Add up to four people to your trip.
-                  </p>
+            <div className="space-y-3">
+              <div>
+                <div className="text-sm font-semibold text-foreground">
+                  Stops along the way (optional)
                 </div>
-                <span className="rounded-full bg-indigo-50 px-3 py-1 text-xs font-bold text-primary">
-                  {trip.trip.passengers}{" "}
-                  {trip.trip.passengers === 1 ? "traveler" : "travelers"}
-                </span>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Add up to {MAX_WAYPOINTS} places you want to visit, in order.
+                  Route alternatives aren’t compared when you add stops.
+                </p>
               </div>
-              <div
-                className="grid grid-cols-2 gap-3 sm:grid-cols-4"
-                aria-label="Trip passengers"
-              >
-                {Array.from({ length: 4 }, (_, index) => {
-                  const passenger = invitedPassengers[index]
-                  return (
-                    <Button
-                      key={passenger?.id ?? `passenger-slot-${index}`}
-                      type="button"
-                      variant="secondary"
-                      aria-label={
-                        passenger
-                          ? `Change ${passenger.name}`
-                          : `Add passenger ${index + 1}`
-                      }
-                      aria-pressed={activePassengerSlot === index}
-                      className={`h-auto min-h-28 flex-col rounded-2xl px-2 py-3 ${
-                        activePassengerSlot === index
-                          ? "border-primary bg-indigo-50 ring-2 ring-indigo-100"
-                          : passenger
-                            ? "border-indigo-100 bg-white"
-                            : "border-dashed bg-slate-50/70"
-                      }`}
-                      onClick={() => openPassengerSearch(index)}
+              {waypoints.length > 0 && (
+                <ol className="space-y-2">
+                  {waypoints.map((w, index) => (
+                    <li
+                      key={w.id}
+                      className="flex items-center gap-3 rounded-xl border border-border bg-white px-4 py-2.5 text-sm"
                     >
-                      {passenger ? (
-                        <>
-                          <img
-                            src={passenger.avatarUrl}
-                            alt=""
-                            className="size-14 rounded-full object-cover ring-4 ring-white shadow-sm-soft"
-                          />
-                          <span className="max-w-full truncate text-xs font-bold text-foreground">
-                            {passenger.name}
-                          </span>
-                        </>
-                      ) : (
-                        <>
-                          <span className="relative flex size-14 items-center justify-center rounded-full border border-dashed border-indigo-200 bg-white text-muted-foreground">
-                            <Icon name="user" className="size-6" />
-                            <span className="absolute -bottom-1 -right-1 flex size-5 items-center justify-center rounded-full bg-primary text-white ring-2 ring-white">
-                              <Icon name="plus" className="size-3" />
-                            </span>
-                          </span>
-                          <span className="text-xs font-bold text-muted-foreground">
-                            Add passenger
-                          </span>
-                        </>
-                      )}
-                    </Button>
-                  )
-                })}
-              </div>
-              {activePassengerSlot !== null && (
-                <div className="animate-in rounded-2xl border border-indigo-100 bg-indigo-50/60 p-4 sm:p-5">
-                  <div className="flex items-start justify-between gap-4">
-                    <div>
-                      <SectionTitle>
-                        {invitedPassengers[activePassengerSlot]
-                          ? "Change passenger"
-                          : "Find a passenger"}
-                      </SectionTitle>
-                      <p className="mt-1 text-xs text-muted-foreground">
-                        Search your Roadtrip Planner connections by name or username.
-                      </p>
-                    </div>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      className="min-h-9 px-3 py-1.5"
-                      onClick={() => setActivePassengerSlot(null)}
-                    >
-                      Close
-                    </Button>
-                  </div>
-                  <div className="mt-4">
-                    <TextField
-                      label="Search users"
-                      type="search"
-                      autoFocus
-                      placeholder="Try “Maya” or “@mayac”"
-                      value={passengerSearch}
-                      onChange={(event) =>
-                        setPassengerSearch(event.target.value)
-                      }
-                    />
-                  </div>
-                  <div className="mt-3 grid gap-2">
-                    {matchingUsers.map((user) => (
+                      <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-indigo-50 text-xs font-extrabold text-primary">
+                        {index + 1}
+                      </span>
+                      <span className="min-w-0 flex-1 truncate font-medium">
+                        {w.label}
+                      </span>
                       <Button
-                        key={user.id}
                         type="button"
-                        variant="secondary"
-                        className="h-auto justify-start px-3 py-2.5 text-left"
-                        onClick={() =>
-                          selectPassenger(activePassengerSlot, user)
-                        }
+                        variant="ghost"
+                        className="min-h-8 px-2 py-1"
+                        aria-label={`Remove stop ${index + 1}`}
+                        onClick={() => removeWaypoint(index)}
                       >
-                        <img
-                          src={user.avatarUrl}
-                          alt=""
-                          className="size-10 rounded-full object-cover"
-                        />
-                        <span className="min-w-0">
-                          <span className="block truncate text-sm font-bold text-foreground">
-                            {user.name}
-                          </span>
-                          <span className="block truncate text-xs font-medium text-muted-foreground">
-                            {user.username}
-                          </span>
-                        </span>
-                        <Icon
-                          name="plus"
-                          className="ml-auto size-4 shrink-0 text-primary"
-                        />
+                        Remove
                       </Button>
-                    ))}
-                  </div>
-                  {normalizedPassengerSearch && !matchingUsers.length && (
-                    <p className="mt-4 rounded-xl bg-white p-4 text-center text-sm text-muted-foreground">
-                      No users found. Try another name or username.
-                    </p>
-                  )}
-                  {invitedPassengers[activePassengerSlot] && (
-                    <Button
-                      type="button"
-                      variant="danger"
-                      className="mt-3 w-full sm:w-auto"
-                      onClick={() => removePassenger(activePassengerSlot)}
-                    >
-                      Remove{" "}
-                      {
-                        invitedPassengers[activePassengerSlot]?.name.split(
-                          " ",
-                        )[0]
-                      }
-                    </Button>
-                  )}
-                </div>
+                    </li>
+                  ))}
+                </ol>
               )}
+              {waypoints.length < MAX_WAYPOINTS && (
+                <PlaceAutocompleteField
+                  key={waypointKey}
+                  label="Add a stop…"
+                  value={null}
+                  onSelect={addWaypoint}
+                />
+              )}
+            </div>
+
+            <SelectField
+              label="How far will you detour for cheaper fuel?"
+              placeholder="Choose a distance"
+              value={String(trip.trip.maxDetourMi ?? 8)}
+              options={DETOUR_OPTIONS}
+              onChange={(event) =>
+                setTrip((current) => ({
+                  ...current,
+                  trip: { ...current.trip, maxDetourMi: Number(event.target.value) },
+                }))
+              }
+            />
+
+            <fieldset className="space-y-3">
+              <legend className="text-sm font-semibold text-foreground">
+                How many travelers?
+              </legend>
+              <p className="text-xs text-muted-foreground">
+                You’re included (up to 5). This sets the per-person estimate.
+                After you save, share the trip code so friends can join and
+                split the cost.
+              </p>
+              <div className="flex items-center gap-4">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  aria-label="Fewer travelers"
+                  disabled={travelers <= 1}
+                  onClick={() => setTravelers(travelers - 1)}
+                >
+                  −
+                </Button>
+                <span className="min-w-24 text-center text-sm font-bold text-foreground">
+                  {travelers} {travelers === 1 ? "traveler" : "travelers"}
+                </span>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  aria-label="More travelers"
+                  disabled={travelers >= 5}
+                  onClick={() => setTravelers(travelers + 1)}
+                >
+                  <Icon name="plus" className="size-4" />
+                </Button>
+              </div>
             </fieldset>
           </div>
           <div className="flex flex-col-reverse gap-3 border-t border-border bg-slate-50/70 p-5 sm:flex-row sm:justify-between">

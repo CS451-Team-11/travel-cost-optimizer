@@ -1,6 +1,6 @@
 
 export type VehicleType = "gas" | "hybrid" | "ev"
-export type LookupState = "idle" | "searching" | "found" | "not_found"
+export type LookupState = "idle" | "searching" | "found" | "not_found" | "manual"
 export type RouteId = string
 
 export interface VehicleSelection {
@@ -22,11 +22,11 @@ export interface DraftVehicle extends VehicleSelection {
   specs: VehicleSpecs | null
 }
 
-export interface PassengerProfile {
+export interface Waypoint {
   id: string
-  name: string
-  username: string
-  avatarUrl: string
+  label: string
+  lat: number
+  lng: number
 }
 
 export interface TripDetails {
@@ -39,7 +39,8 @@ export interface TripDetails {
   destinationLat: number | null
   destinationLng: number | null
   passengers: number
-  invitedPassengers?: PassengerProfile[]
+  waypoints: Waypoint[] // stops the driver wants to make, in order
+  maxDetourMi: number // round-trip miles a fuel stop may add
 }
 
 export interface RouteStop {
@@ -73,6 +74,10 @@ export interface TripPlan {
   vehicle: DraftVehicle
   routes: RouteOption[]
   selectedRouteId: RouteId
+  // Set by the server for saved trips.
+  isOwner?: boolean
+  joinCode?: string | null // only the owner receives it
+  members?: { userId: number; name: string; isOwner: boolean }[]
 }
 
 export interface City {

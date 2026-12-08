@@ -1,6 +1,14 @@
-import { createContext, ReactNode, useContext, useMemo, useState } from "react"
+import {
+  createContext,
+  ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react"
 import { FALLBACK_SPECS } from "./mockData"
-import { readStorage, removeStorage, STORAGE_KEYS, writeStorage } from "./lib/storage"
+import * as api from "./lib/api"
 import {
   DraftVehicle,
   RouteId,
@@ -25,7 +33,8 @@ const makeEmptyDraft = (): TripPlan => ({
     destinationLat: null,
     destinationLng: null,
     passengers: 1,
-    invitedPassengers: [],
+    waypoints: [],
+    maxDetourMi: 8,
   },
   vehicle: { year: "", make: "", model: "", lookupState: "idle", specs: null },
   routes: [],
@@ -33,12 +42,17 @@ const makeEmptyDraft = (): TripPlan => ({
 })
 
 interface AppStateValue {
-  username: string | null
+  username: string | null // display name of the signed-in user
+  userId: number | null
   plans: TripPlan[]
+  plansLoaded: boolean
   draft: TripPlan
   notice: string
-  login: (username: string) => void
+  login: (email: string, password: string) => Promise<void>
+  register: (email: string, password: string, name: string) => Promise<void>
   logout: () => void
+  joinTrip: (code: string) => Promise<TripPlan>
+  replacePlan: (plan: TripPlan) => void
   startNewPlan: () => void
   updateTrip: (trip: TripDetails) => void
   updateVehicle: (
@@ -47,41 +61,63 @@ interface AppStateValue {
   acceptFallback: () => void
   selectRoute: (id: RouteId) => void
   setRoutes: (routes: RouteOption[], selectedRouteId: RouteId) => void
-  savePlan: (routes: RouteOption[]) => TripPlan | null
+  savePlan: (routes: RouteOption[]) => Promise<TripPlan | null>
   clearNotice: () => void
 }
 
 const AppStateContext = createContext<AppStateValue | null>(null)
 
 export function AppStateProvider({ children }: { children: ReactNode }) {
-  const [username, setUsername] = useState<string | null>(() => {
-    const auth = readStorage<{ username?: string; signedIn?: boolean } | null>(
-      STORAGE_KEYS.auth,
-      null,
-    )
-    return auth?.signedIn && auth.username ? auth.username : null
+  const [user, setUser] = useState<api.ApiUser | null>(() => {
+    const auth = api.loadAuth()
+    return auth?.token && auth.user ? auth.user : null
   })
-  const [customPlans, setCustomPlans] = useState<TripPlan[]>(() => {
-    const stored = readStorage<TripPlan[]>(STORAGE_KEYS.plans, [])
-    return Array.isArray(stored)
-      ? stored.filter((plan) => plan.version === 1 && Array.isArray(plan.routes))
-      : []
-  })
+  const [plans, setPlans] = useState<TripPlan[]>([])
+  const [plansLoaded, setPlansLoaded] = useState(false)
   const [draft, setDraft] = useState<TripPlan>(makeEmptyDraft)
   const [notice, setNotice] = useState("")
+
+  const logout = useCallback(() => {
+    api.clearAuth()
+    setUser(null)
+    setPlans([])
+    setPlansLoaded(false)
+  }, [])
+
+  // An expired or revoked token signs the user out.
+  useEffect(() => {
+    api.setUnauthorizedHandler(logout)
+  }, [logout])
+
+  // Saved trips live on the server; load them whenever someone signs in.
+  const userId = user?.id ?? null
+  useEffect(() => {
+    if (userId === null) return
+    let cancelled = false
+    api
+      .listTrips()
+      .then((trips) => !cancelled && setPlans(trips))
+      .catch(() => {})
+      .finally(() => !cancelled && setPlansLoaded(true))
+    return () => {
+      cancelled = true
+    }
+  }, [userId])
 
   // Stable identities: effects (e.g. the vehicle lookup) depend on these.
   const actions = useMemo(
     () => ({
-      login: (next: string) => {
-        const trimmed = next.trim()
-        setUsername(trimmed)
-        writeStorage(STORAGE_KEYS.auth, { username: trimmed, signedIn: true })
-      },
-      logout: () => {
-        setUsername(null)
-        removeStorage(STORAGE_KEYS.auth)
-      },
+      login: async (email: string, password: string) =>
+        setUser(await api.login(email, password)),
+      register: async (email: string, password: string, name: string) =>
+        setUser(await api.register(email, password, name)),
+      logout,
+      replacePlan: (plan: TripPlan) =>
+        setPlans((current) =>
+          current.some((p) => p.id === plan.id)
+            ? current.map((p) => (p.id === plan.id ? plan : p))
+            : [plan, ...current],
+        ),
       startNewPlan: () => setDraft(makeEmptyDraft()),
       // Changing the trip or vehicle invalidates any calculated routes.
       updateTrip: (trip: TripDetails) =>
@@ -111,39 +147,45 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         setDraft((current) => ({ ...current, routes, selectedRouteId })),
       clearNotice: () => setNotice(""),
     }),
-    [],
+    [logout],
   )
 
   const state = useMemo<AppStateValue>(
     () => ({
-      username,
-      plans: customPlans,
+      username: user?.name ?? null,
+      userId,
+      plans,
+      plansLoaded,
       draft,
       notice,
       ...actions,
-      savePlan: (routes) => {
+      joinTrip: async (code) => {
+        const plan = await api.joinTrip(code)
+        actions.replacePlan(plan)
+        setNotice(`You joined “${plan.name}”.`)
+        return plan
+      },
+      savePlan: async (routes) => {
         if (!routes.length) return null
         const from = draft.trip.originLabel.split(",")[0]
         const to = draft.trip.destinationLabel.split(",")[0]
-        const plan: TripPlan = {
+        const selectedRouteId = routes.some((r) => r.id === draft.selectedRouteId)
+          ? draft.selectedRouteId
+          : routes[0].id
+        const saved = await api.createTrip({
           ...draft,
           draft: false,
-          id: `plan-${Date.now()}`,
           name: `${from} to ${to}`,
           createdAt: new Date().toISOString(),
           routes,
-          selectedRouteId: routes.some((r) => r.id === draft.selectedRouteId)
-            ? draft.selectedRouteId
-            : routes[0].id,
-        }
-        const next = [...customPlans, plan]
-        setCustomPlans(next)
-        writeStorage(STORAGE_KEYS.plans, next)
+          selectedRouteId,
+        })
+        actions.replacePlan(saved)
         setNotice("Your trip plan was saved.")
-        return plan
+        return saved
       },
     }),
-    [username, customPlans, draft, notice, actions],
+    [user, userId, plans, plansLoaded, draft, notice, actions],
   )
   return (
     <AppStateContext.Provider value={state}>

@@ -3,26 +3,54 @@ import { Navigate, useLocation, useNavigate } from "react-router"
 import { useAppState } from "../AppState"
 import { AppLogo, Button, Card, Icon, TextField, Title } from "../components/ui"
 
-// TODO: mock sign-in (any non-empty username and password); replace with real auth.
+type Mode = "signin" | "register"
+
 export function LoginScreen() {
-  const { username, login } = useAppState()
+  const { username, login, register } = useAppState()
   const navigate = useNavigate()
   const location = useLocation()
-  const [form, setForm] = useState({ username: "", password: "" })
-  const [errors, setErrors] = useState({ username: "", password: "" })
+  const [mode, setMode] = useState<Mode>("signin")
+  const [form, setForm] = useState({ name: "", email: "", password: "" })
+  const [errors, setErrors] = useState({ name: "", email: "", password: "" })
+  const [serverError, setServerError] = useState("")
+  const [busy, setBusy] = useState(false)
   if (username) return <Navigate to="/dashboard" replace />
 
-  const submit = (event: SubmitEvent) => {
+  const registering = mode === "register"
+
+  const submit = async (event: SubmitEvent) => {
     event.preventDefault()
     const nextErrors = {
-      username: form.username.trim() ? "" : "Enter your username.",
-      password: form.password ? "" : "Enter your password.",
+      name: registering && !form.name.trim() ? "Enter your name." : "",
+      email: /^\S+@\S+\.\S+$/.test(form.email.trim())
+        ? ""
+        : "Enter a valid email address.",
+      password: !form.password
+        ? "Enter your password."
+        : registering && form.password.length < 8
+          ? "Use at least 8 characters."
+          : "",
     }
     setErrors(nextErrors)
-    if (nextErrors.username || nextErrors.password) return
-    login(form.username)
-    const from = (location.state as { from?: string } | null)?.from
-    navigate(from && from !== "/login" ? from : "/dashboard", { replace: true })
+    setServerError("")
+    if (nextErrors.name || nextErrors.email || nextErrors.password) return
+    setBusy(true)
+    try {
+      if (registering) await register(form.email, form.password, form.name)
+      else await login(form.email, form.password)
+      const from = (location.state as { from?: string } | null)?.from
+      navigate(from && from !== "/login" ? from : "/dashboard", { replace: true })
+    } catch (error) {
+      setServerError(error instanceof Error ? error.message : "Something went wrong.")
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const switchMode = () => {
+    setMode(registering ? "signin" : "register")
+    setErrors({ name: "", email: "", password: "" })
+    setServerError("")
   }
 
   return (
@@ -33,35 +61,59 @@ export function LoginScreen() {
         <div className="mb-8">
           <AppLogo />
         </div>
-        <Title>Welcome back</Title>
+        <Title>{registering ? "Create your account" : "Welcome back"}</Title>
         <p className="mt-2 text-sm leading-6 text-muted-foreground">
-          Sign in to plan smarter road trips and keep every estimate in one
-          place.
+          {registering
+            ? "Save trips and split costs with friends."
+            : "Sign in to plan smarter road trips and keep every estimate in one place."}
         </p>
         <form className="mt-7 space-y-5" onSubmit={submit} noValidate>
+          {registering && (
+            <TextField
+              label="Name"
+              autoComplete="name"
+              value={form.name}
+              error={errors.name}
+              onChange={(event) => setForm({ ...form, name: event.target.value })}
+            />
+          )}
           <TextField
-            label="Username"
-            autoComplete="username"
-            value={form.username}
-            error={errors.username}
-            onChange={(event) =>
-              setForm({ ...form, username: event.target.value })
-            }
+            label="Email"
+            type="email"
+            autoComplete="email"
+            value={form.email}
+            error={errors.email}
+            onChange={(event) => setForm({ ...form, email: event.target.value })}
           />
           <TextField
             label="Password"
             type="password"
-            autoComplete="current-password"
+            autoComplete={registering ? "new-password" : "current-password"}
             value={form.password}
             error={errors.password}
             onChange={(event) =>
               setForm({ ...form, password: event.target.value })
             }
           />
-          <Button type="submit" className="w-full">
-            Sign in <Icon name="arrow" className="size-4" />
+          {serverError && (
+            <p role="alert" className="text-sm font-semibold text-rose-600">
+              {serverError}
+            </p>
+          )}
+          <Button type="submit" className="w-full" disabled={busy}>
+            {busy ? "Please wait…" : registering ? "Create account" : "Sign in"}{" "}
+            <Icon name="arrow" className="size-4" />
           </Button>
         </form>
+        <button
+          type="button"
+          onClick={switchMode}
+          className="mt-5 w-full text-center text-sm font-semibold text-primary hover:underline"
+        >
+          {registering
+            ? "Already have an account? Sign in"
+            : "New here? Create an account"}
+        </button>
       </Card>
     </div>
   )

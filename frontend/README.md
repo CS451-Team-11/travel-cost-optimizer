@@ -1,16 +1,30 @@
-# React + Vite
+# Frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+React 19 + Vite + Tailwind. Talks to the FastAPI backend (see the root README for setup and API keys).
 
-Currently, two official plugins are available:
+## Run
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+```
+cd frontend
+cp .env.example .env   # set VITE_GOOGLE_MAPS_API_KEY (and VITE_API_BASE_URL if the API isn't on :8000)
+npm install
+npm run dev            # http://localhost:5173
+```
 
-## React Compiler
+## Scripts
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+| Command | What it does |
+| --- | --- |
+| `npm run dev` | Dev server with hot reload |
+| `npm run build` | Production build into `dist/` |
+| `npm test` | Vitest unit tests (`src/**/*.test.ts`) |
+| `npm run lint` | Oxlint |
 
-## Expanding the Oxlint configuration
+## Layout
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and Oxlint's TypeScript related rules in your project.
+- `src/Pages/` screens: Login, Dashboard, TripDetails (locations, stops, detour, travelers), Vehicle (catalog or manual entry), Results (map, routes, stops), CostSplit.
+- `src/AppState.tsx` app-wide state: signed-in user, saved trips (loaded from the API) and the trip being planned.
+- `src/lib/api.ts` auth, saved trips, join codes and cost-split calls; `src/lib/optimizeApi.ts` starts and polls the route optimization job.
+- `src/lib/vehicleService.ts` + `src/mockData.ts` the current (mock) vehicle catalog.
+
+The login token is kept in `localStorage`; saved trips live on the server.

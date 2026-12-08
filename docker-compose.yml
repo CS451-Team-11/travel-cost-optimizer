@@ -6,9 +6,44 @@ services:
       POSTGRES_PASSWORD: postgres
       POSTGRES_DB: roadtrip_planner
     ports:
-      - "5432:5432"
+      - "5433:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d roadtrip_planner"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # The two services below are optional (profile "app"): they run the whole
+  # stack in containers. For day-to-day development use ./dev.sh instead.
+  #   MAPS_API_KEY=... JWT_SECRET=... docker compose --profile app up --build
+  backend:
+    profiles: ["app"]
+    build: ./backend
+    environment:
+      DATABASE_URL: postgresql+psycopg://postgres:postgres@db:5433/roadtrip_planner
+      MAPS_API_KEY: ${MAPS_API_KEY:-}
+      NREL_API_KEY: ${NREL_API_KEY:-DEMO_KEY}
+      JWT_SECRET: ${JWT_SECRET:-dev-only-change-me}
+      CORS_ORIGINS: '["http://localhost:5173"]'
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  frontend:
+    profiles: ["app"]
+    build:
+      context: ./frontend
+      args:
+        VITE_API_BASE_URL: http://localhost:8000
+        VITE_GOOGLE_MAPS_API_KEY: ${MAPS_API_KEY:-}
+    ports:
+      - "5173:80"
+    depends_on:
+      - backend
 
 volumes:
   pgdata:

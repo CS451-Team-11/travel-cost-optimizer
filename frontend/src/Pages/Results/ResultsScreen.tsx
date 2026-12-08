@@ -4,6 +4,7 @@ import { useAppState } from "../../AppState"
 import { Button, Card, Icon, Title } from "../../components/ui"
 import { Page, WizardShell } from "../../components/Layout"
 import { optimizeTrip, type OptimizeProgress } from "../../lib/optimizeApi"
+import { vehicleLabel } from "../../lib/format"
 import type { RouteId } from "../../types"
 import { CostBreakdown } from "./CostBreakdown"
 import { CostSummary } from "./CostSummary"
@@ -14,7 +15,8 @@ import { StopsList } from "./StopsList"
 
 export function ResultsScreen() {
   const { planId } = useParams()
-  const { plans, draft, selectRoute, setRoutes, savePlan } = useAppState()
+  const { plans, plansLoaded, draft, selectRoute, setRoutes, savePlan } =
+    useAppState()
   const navigate = useNavigate()
   const saved = Boolean(planId)
   const plan = saved ? (plans.find((item) => item.id === planId) ?? null) : draft
@@ -24,6 +26,8 @@ export function ResultsScreen() {
   const [progress, setProgress] = useState<OptimizeProgress>({ stage: "queued", progress: 0 })
   const [failure, setFailure] = useState("")
   const [attempt, setAttempt] = useState(0)
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState("")
 
   const { trip: draftTrip, vehicle: draftVehicle } = draft
   const needsCalculation = !saved && routes.length === 0
@@ -48,7 +52,12 @@ export function ResultsScreen() {
         { lat: originLat, lng: originLng },
         { lat: destinationLat, lng: destinationLng },
         specs,
-        { signal: controller.signal, onProgress: setProgress },
+        {
+          signal: controller.signal,
+          onProgress: setProgress,
+          waypoints: draftTrip.waypoints ?? [],
+          maxDetourMi: draftTrip.maxDetourMi,
+        },
       )
         .then((result) => setRoutes(result.routes, result.recommendedRouteId))
         .catch((error: unknown) => {
@@ -63,6 +72,15 @@ export function ResultsScreen() {
       controller.abort()
     }
   }, [needsCalculation, draftTrip, draftVehicle.specs, attempt, setRoutes])
+
+  if (!plan && saved && !plansLoaded)
+    return (
+      <Page className="max-w-xl">
+        <Card className="p-8 text-center text-sm text-muted-foreground">
+          Loading your trip…
+        </Card>
+      </Page>
+    )
 
   if (!plan)
     return (
@@ -126,9 +144,14 @@ export function ResultsScreen() {
             {trip.originLabel.split(",")[0]} to {trip.destinationLabel.split(",")[0]}
           </Title>
           <p className="mt-2 text-sm text-muted-foreground">
-            {vehicle.year} {vehicle.make} {vehicle.model} · {trip.passengers}{" "}
+            {vehicleLabel(vehicle)} · {trip.passengers}{" "}
             {trip.passengers === 1 ? "passenger" : "passengers"}
           </p>
+          {!!trip.waypoints?.length && (
+            <p className="mt-1 text-sm text-muted-foreground">
+              Via {trip.waypoints.map((w) => w.label.split(",")[0]).join(" → ")}
+            </p>
+          )}
         </div>
         <div className="flex flex-col gap-2 sm:flex-row">
           {saved ? (
@@ -137,11 +160,7 @@ export function ResultsScreen() {
                 Back to dashboard
               </Button>
               <Button
-                onClick={() =>
-                  navigate(`/plans/${plan.id}/split`, {
-                    state: { routeId: route.id },
-                  })
-                }
+                onClick={() => navigate(`/plans/${plan.id}/split`)}
               >
                 <Icon name="people" className="size-4" />
                 Split costs
@@ -156,17 +175,35 @@ export function ResultsScreen() {
                 Back to vehicle
               </Button>
               <Button
-                onClick={() => {
-                  const result = savePlan(routes)
-                  if (result) navigate(`/plans/${result.id}`)
+                disabled={saving}
+                onClick={async () => {
+                  setSaving(true)
+                  setSaveError("")
+                  try {
+                    const result = await savePlan(routes)
+                    if (result) navigate(`/plans/${result.id}`)
+                  } catch (error) {
+                    setSaveError(
+                      error instanceof Error ? error.message : "Couldn’t save the plan.",
+                    )
+                  } finally {
+                    setSaving(false)
+                  }
                 }}
               >
-                <Icon name="check" className="size-4" /> Save plan
+                <Icon name="check" className="size-4" />{" "}
+                {saving ? "Saving…" : "Save plan"}
               </Button>
             </>
           )}
         </div>
       </div>
+
+      {saveError && (
+        <p role="alert" className="mb-4 text-sm font-semibold text-rose-600">
+          {saveError}
+        </p>
+      )}
 
       <RouteOptionPicker
         routes={routes}

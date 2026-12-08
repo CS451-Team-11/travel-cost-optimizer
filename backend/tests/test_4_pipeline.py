@@ -163,6 +163,14 @@ class TestOptimizeIntegration:
         result = await optimizer.optimize(f.request(), Progress())
         assert before <= result.price_as_of <= datetime.now(timezone.utc)
 
+    async def test_one_infeasible_route_is_skipped_not_fatal(self, routed, fake_places):
+        # stations only exist along the direct road; the coast road has none
+        fake_places.places = stations_along(DIRECT, 3.5)
+        result = await optimizer.optimize(f.request(), Progress())
+
+        assert [r.id for r in result.routes] == ["route-0"]
+        assert result.recommended_route_id == "route-0"
+
     async def test_no_reachable_station_fails_the_whole_run(self, routed, fake_places):
         fake_places.places = []
         with pytest.raises(optimizer.OptimizationError) as err:

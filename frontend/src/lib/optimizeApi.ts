@@ -156,12 +156,28 @@ export async function optimizeTrip(
   origin: Point,
   destination: Point,
   vehicle: VehicleSpecs,
-  { signal, onProgress }: { signal?: AbortSignal; onProgress?: (p: OptimizeProgress) => void } = {},
+  {
+    signal,
+    onProgress,
+    waypoints = [],
+    maxDetourMi,
+  }: {
+    signal?: AbortSignal
+    onProgress?: (p: OptimizeProgress) => void
+    waypoints?: Point[]
+    maxDetourMi?: number
+  } = {},
 ): Promise<OptimizeResult> {
   let job = await request(OPTIMIZATIONS_URL, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ origin, destination, vehicle }),
+    body: JSON.stringify({
+      origin,
+      destination,
+      vehicle,
+      waypoints: waypoints.map(({ lat, lng }) => ({ lat, lng })),
+      ...(maxDetourMi ? { options: { maxDetourMi } } : {}),
+    }),
     signal,
   })
   const jobUrl = `${OPTIMIZATIONS_URL}/${job.id}`
