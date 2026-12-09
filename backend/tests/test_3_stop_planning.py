@@ -171,9 +171,13 @@ class TestPlanStops:
 
 @pytest.mark.unit
 class TestEnergyCost:
-    def test_trip_with_no_stops_uses_the_flat_default_gas_price(self):
+    def test_trip_with_no_stops_uses_the_fallback_price(self):
         # 300 mi / 30 mpg = 10 gal
-        assert optimizer.energy_cost(f.gas_vehicle(mpg=30), 300, []) == 34.5
+        assert optimizer.energy_cost(f.gas_vehicle(mpg=30), 300, [], fallback_price=3.45) == 34.5
+
+    def test_gas_trip_with_no_stops_and_no_fallback_price_is_an_error(self):
+        with pytest.raises(ValueError):
+            optimizer.energy_cost(f.gas_vehicle(mpg=30), 300, [])
 
     def test_trip_with_no_stops_uses_the_flat_default_ev_price(self):
         assert optimizer.energy_cost(f.ev_vehicle(300, 75), 300, []) == 31.5

@@ -14,8 +14,14 @@ class Coordinate(CamelModel):
     lng: float = Field(ge=-180, le=180)
 
 
+FuelGrade = Literal["regular", "midgrade", "premium", "diesel"]
+
+
 class VehicleInput(CamelModel):
     type: Literal["gas", "hybrid", "ev"]
+    # What the vehicle burns. Only stations that list a price for this grade are
+    # used (ignored for EVs). A midgrade vehicle may also use premium.
+    fuel: FuelGrade = "regular"
     mpg: float | None = Field(default=None, gt=0)
     tank_gal: float | None = Field(default=None, gt=0)
     range_mi: float | None = Field(default=None, gt=0)
@@ -71,6 +77,8 @@ class Stop(CamelModel):
     detour_mi: float
     detour_min: float
     price_source: Literal["live", "estimated"]
+    # When the station last reported this price; null if unknown (estimates).
+    price_updated_at: datetime | None = None
 
 
 class Toll(CamelModel):
@@ -87,6 +95,9 @@ class RouteResult(CamelModel):
     polyline: str  # encoded polyline (precision 5)
     stops: list[Stop]
     tolls: list[Toll]
+    # Set when part of the cost rests on something other than prices paid at
+    # stations on this route (a reference price, or estimated stops).
+    price_note: str | None = None
 
 
 class OptimizeResult(CamelModel):
@@ -99,7 +110,7 @@ class OptimizeResult(CamelModel):
 
 JobStatus = Literal["queued", "running", "succeeded", "failed"]
 JobStage = Literal["queued", "routing", "pricing", "optimizing", "done"]
-ErrorCode = Literal["no_feasible_route", "upstream_error", "internal_error"]
+ErrorCode = Literal["no_feasible_route", "no_price_data", "upstream_error", "internal_error"]
 
 
 class JobError(CamelModel):

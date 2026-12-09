@@ -7,7 +7,6 @@ import {
   useMemo,
   useState,
 } from "react"
-import { FALLBACK_SPECS } from "./mockData"
 import * as api from "./lib/api"
 import {
   DraftVehicle,
@@ -51,6 +50,11 @@ interface AppStateValue {
   login: (email: string, password: string) => Promise<void>
   register: (email: string, password: string, name: string) => Promise<void>
   logout: () => void
+  updateProfile: (input: {
+    firstName: string
+    lastName: string
+    bio: string
+  }) => Promise<api.Profile>
   joinTrip: (code: string) => Promise<TripPlan>
   replacePlan: (plan: TripPlan) => void
   startNewPlan: () => void
@@ -58,7 +62,6 @@ interface AppStateValue {
   updateVehicle: (
     vehicle: DraftVehicle | ((current: DraftVehicle) => DraftVehicle),
   ) => void
-  acceptFallback: () => void
   selectRoute: (id: RouteId) => void
   setRoutes: (routes: RouteOption[], selectedRouteId: RouteId) => void
   savePlan: (routes: RouteOption[]) => Promise<TripPlan | null>
@@ -114,6 +117,17 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       register: async (email: string, password: string, name: string) =>
         setUser(await api.register(email, password, name)),
       logout,
+      updateProfile: async (input: {
+        firstName: string
+        lastName: string
+        bio: string
+      }) => {
+        const profile = await api.updateProfile(input)
+        setUser((current) =>
+          current ? { ...current, name: profile.firstName } : current,
+        )
+        return profile
+      },
       replacePlan: (plan: TripPlan) =>
         setPlans((current) =>
           current.some((p) => p.id === plan.id)
@@ -131,16 +145,6 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
           ...current,
           vehicle:
             typeof vehicle === "function" ? vehicle(current.vehicle) : vehicle,
-          routes: [],
-        })),
-      acceptFallback: () =>
-        setDraft((current) => ({
-          ...current,
-          vehicle: {
-            ...current.vehicle,
-            lookupState: "not_found",
-            specs: FALLBACK_SPECS,
-          },
           routes: [],
         })),
       selectRoute: (id: RouteId) =>

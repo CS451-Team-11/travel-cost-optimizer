@@ -97,19 +97,16 @@ class TestStationFromPlace:
         s = optimizer._station_from_place(f.place("a", 35, -119, price=3.7, age_hours=100), 10, 0.5)
         assert (s.price, s.source) == (3.7, "estimated")
 
-    def test_missing_price_falls_back_to_stub(self):
-        s = optimizer._station_from_place(f.place("a", 35, -119, price=None), 10, 0.5)
-        assert (s.price, s.source) == (optimizer.STUB_GAS_PRICE, "estimated")
+    def test_missing_price_gives_no_station(self):
+        assert optimizer._station_from_place(f.place("a", 35, -119, price=None), 10, 0.5) is None
 
     def test_diesel_only_does_not_count_as_regular(self):
         p = f.place("a", 35, -119, price=4.9, fuel_type=f.FuelType.DIESEL)
-        s = optimizer._station_from_place(p, 10, 0.5)
-        assert (s.price, s.source) == (optimizer.STUB_GAS_PRICE, "estimated")
+        assert optimizer._station_from_place(p, 10, 0.5) is None
 
     def test_non_usd_price_is_ignored(self):
         p = f.place("a", 35, -119, price=1.9, currency="CAD")
-        s = optimizer._station_from_place(p, 10, 0.5)
-        assert s.price == optimizer.STUB_GAS_PRICE
+        assert optimizer._station_from_place(p, 10, 0.5) is None
 
     def test_detour_is_a_round_trip_and_minutes_follow_speed(self):
         s = optimizer._station_from_place(f.place("a", 35, -119), 10, 1.5)
@@ -210,7 +207,7 @@ class TestFindGasStations:
         by_name = {s.name: s for s in await optimizer.find_gas_stations(f.candidate(DENSE))}
         assert (by_name["Gas fresh"].price, by_name["Gas fresh"].source) == (3.2, "live")
         assert (by_name["Gas old"].price, by_name["Gas old"].source) == (3.9, "estimated")
-        assert by_name["Gas none"].price == optimizer.STUB_GAS_PRICE
+        assert "Gas none" not in by_name  # no price: never given a guessed one
 
     async def test_google_errors_become_upstream_errors(self, fake_places):
         fake_places.error = f.api_error("quota exceeded")
@@ -285,18 +282,34 @@ class TestCirclesAcrossAlternatives:
         extra = f.miles(self.DETOUR) - DENSE_MILES
         assert detour[0].mile_marker == pytest.approx(250 + extra, abs=1.5)
 
-    async def test_short_trips_skip_the_search(self, fake_places):
-        req = f.request(f.gas_vehicle(mpg=40, tank_gal=10))  # 360 mi usable > ~306 mi trip
+    async def test_short_ev_trips_skip_the_search(self, fake_nrel):
+        req = f.request(f.ev_vehicle(range_mi=500))  # 450 mi usable > ~306 mi trip
         stations = await optimizer.find_corridor_stations_for_routes(req, [f.candidate(DENSE)])
         assert stations == {"0": []}
-        assert fake_places.calls == []
+        assert fake_nrel.calls == []
 
-    async def test_only_routes_that_need_a_stop_are_searched(self, fake_places):
-        req = f.request(f.gas_vehicle(mpg=25, tank_gal=10), start_fuel_pct=100, reserve_pct=10)
+    async def test_only_ev_routes_that_need_a_stop_are_searched(self, fake_nrel):
+        req = f.request(f.ev_vehicle(range_mi=250), start_fuel_pct=100, reserve_pct=10)
         short = f.candidate(DENSE[:150])  # ~149 mi < 225 mi usable
         stations = await optimizer.find_corridor_stations_for_routes(req, [short, f.candidate(DENSE, tag="1")])
         assert stations["0"] == []
+        assert len(fake_nrel.calls) == 1
+
+    async def test_short_gas_trips_are_still_searched_to_price_them(self, fake_places):
+        # a no-stop gas trip is priced from the stations on its route (reference_price)
+        req = f.request(f.gas_vehicle(mpg=40, tank_gal=10))  # 360 mi usable > ~306 mi trip
+        fake_places.places = [f.place("near", *f.beside(DENSE, 100, 1), price=3.3)]
+        stations = await optimizer.find_corridor_stations_for_routes(req, [f.candidate(DENSE)])
+        assert [s.name for s in stations["0"]] == ["Gas near"]
         assert len(fake_places.calls) == math.floor(DENSE_MILES / optimizer.STATION_SAMPLE_MI) + 2
+
+    async def test_fuel_grade_reaches_every_route(self, fake_places):
+        fake_places.places = [f.place("reg", *f.beside(DENSE, 100, 1), price=3.3)]  # regular only
+        req = f.request(f.gas_vehicle().model_copy(update={"fuel": "premium"}))
+        stations = await optimizer.find_corridor_stations_for_routes(
+            req, [f.candidate(DENSE), f.candidate(self.DETOUR, tag="1")]
+        )
+        assert all(list(s) == [] and len(s.unpriced) == 1 for s in stations.values())
 
     async def test_ev_routes_are_searched_concurrently(self, fake_nrel):
         req = f.request(f.ev_vehicle(range_mi=100))

@@ -13,7 +13,7 @@ if not settings.maps_api_key:
         "(Routes API + Places API (New) enabled). See README: 'API keys'."
     )
 
-from app.api import auth, health, optimize, recommend, trips  # noqa: E402
+from app.api import auth, health, optimize, recommend, trips, vehicles  # noqa: E402
 
 app = FastAPI(title=settings.app_name)
 
@@ -30,6 +30,7 @@ app.include_router(auth.router, prefix=settings.api_v1_prefix)
 app.include_router(trips.router, prefix=settings.api_v1_prefix)
 app.include_router(optimize.router, prefix=settings.api_v1_prefix)
 app.include_router(recommend.router, prefix=settings.api_v1_prefix)
+app.include_router(vehicles.router, prefix=settings.api_v1_prefix)
 
 
 @app.get("/")

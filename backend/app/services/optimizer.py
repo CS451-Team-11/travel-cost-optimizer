@@ -14,9 +14,9 @@ import re
 import random
 import statistics
 import time
-from collections import deque
+from collections import Counter, deque
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 
 from app.schemas.optimize import (
@@ -30,6 +30,7 @@ from app.schemas.optimize import (
     Coordinate
 )
 from app.core.config import settings
+from app.services import eia
 from app.services.geo import decode_polyline, encode_polyline, haversine_mi, interpolate
 import requests
 from google.api_core.exceptions import GoogleAPICallError, ResourceExhausted, ServiceUnavailable
@@ -43,8 +44,17 @@ ProgressFn = Callable[[str, float], None]
 
 METER_CONV = .0006213712  # miles per meter
 METERS_PER_MI = 1609.344
-STUB_GAS_PRICE = 3.45  # $/gal
-STUB_EV_PRICE = 0.42  # $/kWh
+STUB_EV_PRICE = 0.42  # $/kWh; chargers publish no reliable prices, so EVs always use a flagged estimate
+FuelType = places_v1.FuelOptions.FuelPrice.FuelType
+# Places fuel types a vehicle of each grade can use. The cheapest listed one is
+# its price at a station. Regular never uses premium; premium never uses regular.
+GRADE_FUEL_TYPES = {
+    "regular": (FuelType.REGULAR_UNLEADED,),
+    "midgrade": (FuelType.MIDGRADE, FuelType.PREMIUM),
+    "premium": (FuelType.PREMIUM,),
+    "diesel": (FuelType.DIESEL, FuelType.TRUCK_DIESEL),
+}
+MIN_STATIONS_FOR_MEDIAN = 3
 
 MAX_DETOUR_MI = 8  # round-trip miles off the route; farther stations are dropped
 # A station up to MAX_DETOUR_MI / 2 off the route is at most
@@ -53,7 +63,7 @@ MAX_DETOUR_MI = 8  # round-trip miles off the route; farther stations are droppe
 STATION_SAMPLE_MI = 12  # spacing of search circles along the route
 STATION_RADIUS_MI = 8
 DETOUR_SPEED_MPH = 30
-PRICE_FRESH_HOURS = 48  # older Places prices still count, but as "estimated"
+PRICE_FRESH_HOURS = 48  # older Places prices still count, but as "estimated" (and show their age)
 MAX_CONCURRENT_SEARCHES = 8
 # Places searches are cached by snapped search centre, so overlapping circles
 # (across alternative routes and repeat requests) cost one API call.
@@ -106,15 +116,34 @@ class Station:
     detour_mi: float
     detour_min: float
     source: str  # "live" | "estimated"
+    updated_at: datetime | None = None  # when the station last reported this price
 
 
-"""Cost of the energy consumed over `distance_mi` at the flat default price, for
-when no real price is available (e.g. a trip that needs no stop)."""
-def derive_energy_cost(distance_mi: float, vehicle: VehicleInput) -> float:
-    
+class StationList(list):
+    """Priced stations (what the planner uses), plus what was left out:
+    `unpriced` stations on the route that publish no price for the vehicle's
+    fuel, and `states` (counts of the US state seen in station addresses, used to
+    pick a regional average price)."""
+
+    def __init__(self, stations=(), unpriced=(), states=None):
+        super().__init__(stations)
+        self.unpriced: list[Station] = list(unpriced)
+        self.states: Counter = states if states is not None else Counter()
+
+
+"""Cost of the energy consumed over `distance_mi` at `price` ($/gal for gas and
+diesel). Used when no stop was bought, so there is no paid price to go on. Gas
+has no built-in default: the caller must supply a real or labelled price. EVs
+fall back to the flat, flagged estimate."""
+def derive_energy_cost(
+    distance_mi: float, vehicle: VehicleInput, price: float | None = None
+) -> float:
     if vehicle.type == "ev":
-        return round(distance_mi * vehicle.battery_kwh / vehicle.range_mi * STUB_EV_PRICE, 2)
-    return round(distance_mi / vehicle.mpg * STUB_GAS_PRICE, 2)
+        rate = STUB_EV_PRICE if price is None else price
+        return round(distance_mi * vehicle.battery_kwh / vehicle.range_mi * rate, 2)
+    if price is None:
+        raise ValueError("a fuel price is required to cost a gas or diesel trip")
+    return round(distance_mi / vehicle.mpg * price, 2)
 
 
 """
@@ -202,19 +231,28 @@ def _money(m) -> float:
     return int(m.units) + m.nanos / 1e9
 
 
-def _station_from_place(place, route_mile: float, off_route_mi: float) -> Station:
-    price, source = STUB_GAS_PRICE, "estimated"
-    for fp in place.fuel_options.fuel_prices:
-        if (
-            fp.type_ == places_v1.FuelOptions.FuelPrice.FuelType.REGULAR_UNLEADED
-            and fp.price.currency_code == "USD"
-        ):
-            price = round(_money(fp.price), 3)
-            age = datetime.now(timezone.utc) - fp.update_time
-            if age.total_seconds() <= PRICE_FRESH_HOURS * 3600:
-                source = "live"
-            break
+def _reported_at(fp) -> datetime | None:
+    """When Places says a price was updated; None if it didn't say."""
+    t = fp.update_time
+    if t is None or t.year < 2000:  # unset timestamps read as None or the epoch
+        return None
+    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
 
+
+def _grade_price(place, fuel: str) -> tuple[float, datetime | None] | None:
+    """Cheapest USD price of a fuel the vehicle can use, with when it was reported."""
+    usable = GRADE_FUEL_TYPES[fuel]
+    best = None
+    for fp in place.fuel_options.fuel_prices:
+        if fp.type_ not in usable or fp.price.currency_code != "USD":
+            continue
+        price = round(_money(fp.price), 3)
+        if price > 0 and (best is None or price < best[0]):
+            best = (price, _reported_at(fp))
+    return best
+
+
+def _make_station(place, route_mile, off_route_mi, price, source, updated_at) -> Station:
     detour_mi = round(2 * off_route_mi, 1)
     return Station(
         name=place.display_name.text,
@@ -226,7 +264,34 @@ def _station_from_place(place, route_mile: float, off_route_mi: float) -> Statio
         detour_mi=detour_mi,
         detour_min=round(detour_mi / DETOUR_SPEED_MPH * 60, 1),
         source=source,
+        updated_at=updated_at,
     )
+
+
+def _station_from_place(
+    place, route_mile: float, off_route_mi: float, fuel: str = "regular"
+) -> Station | None:
+    """A planner station from a Places result, or None when the station publishes
+    no price for `fuel` (it is never given a guessed one). A price reported within
+    PRICE_FRESH_HOURS is "live"; an older or undated one is kept but "estimated"."""
+    found = _grade_price(place, fuel)
+    if found is None:
+        return None
+    price, updated = found
+    fresh = updated is not None and (
+        datetime.now(timezone.utc) - updated
+    ).total_seconds() <= PRICE_FRESH_HOURS * 3600
+    return _make_station(place, route_mile, off_route_mi, price, "live" if fresh else "estimated", updated)
+
+
+_STATE_RE = re.compile(r",\s*([A-Z]{2})(?:\s+\d{5}(?:-\d{4})?)?(?:,\s*USA)?\s*$")
+
+
+def _state_of(address: str | None) -> str | None:
+    """Two-letter US state from a Google formatted address ("..., Barstow, CA 92311, USA")."""
+    m = _STATE_RE.search(address or "")
+    return m.group(1) if m else None
+
 
 def _cumulative_miles(pts: list[tuple[float, float]]) -> list[float]:
     """Miles along the polyline at each vertex."""
@@ -427,15 +492,16 @@ def _plan_search_circles(
 
 
 async def find_gas_stations_for_routes(
-    candidates: list[Candidate], max_detour_mi: float = MAX_DETOUR_MI
-) -> list[list[Station]]:
+    candidates: list[Candidate], max_detour_mi: float = MAX_DETOUR_MI, fuel: str = "regular"
+) -> list[StationList]:
     """Search for stations in overlapping circles along every route and let the
     planner pick; no fuel simulation is needed to decide where to look. Circles
     are planned across all routes together (see _plan_search_circles) and
     searched in one concurrent batch.
 
-    Prices come from Places `fuelOptions` (regular unleaded) and are "live" when
-    recent. Stations with no price fall back to the flat stub price, "estimated".
+    Prices come from Places `fuelOptions` for the vehicle's fuel grade and are
+    "live" when recent. A station with no price for that fuel is not offered to
+    the planner; it is kept in `.unpriced` as a last resort.
     """
     radius = station_radius_mi(max_detour_mi)
     centers, plans = _plan_search_circles([c.points for c in candidates])
@@ -456,16 +522,18 @@ async def find_gas_stations_for_routes(
             raise r
 
     return [
-        _stations_from_circles(c.points, [(mile, results[i]) for mile, i in plan], radius, max_detour_mi)
+        _stations_from_circles(
+            c.points, [(mile, results[i]) for mile, i in plan], radius, max_detour_mi, fuel
+        )
         for c, plan in zip(candidates, plans)
     ]
 
 
 async def find_gas_stations(
-    c: Candidate, max_detour_mi: float = MAX_DETOUR_MI
-) -> list[Station]:
+    c: Candidate, max_detour_mi: float = MAX_DETOUR_MI, fuel: str = "regular"
+) -> StationList:
     """Gas stations along one route (see find_gas_stations_for_routes)."""
-    return (await find_gas_stations_for_routes([c], max_detour_mi))[0]
+    return (await find_gas_stations_for_routes([c], max_detour_mi, fuel))[0]
 
 
 def _stations_from_circles(
@@ -473,28 +541,46 @@ def _stations_from_circles(
     circles: list[tuple[float, places_v1.SearchNearbyResponse]],
     radius: float,
     max_detour_mi: float,
-) -> list[Station]:
+    fuel: str = "regular",
+) -> StationList:
     """Turn Places results into Stations placed on this route, dropping any
     beyond the detour budget. `circles` pairs each response with the route mile
     its centre sits at."""
     cumulative = _cumulative_miles(pts)
     stations: dict[str, Station] = {}
+    unpriced: dict[str, Station] = {}
+    states: Counter = Counter()
+    seen: set[str] = set()
     for center_mile, resp in circles:
         # only the vertices near this circle can be a station's closest point
         reach = radius + PLACES_SNAP_SLACK_MI + 1
         lo = max(0, bisect.bisect_left(cumulative, center_mile - reach) - 1)
         hi = min(len(pts), bisect.bisect_right(cumulative, center_mile + reach) + 1)
         for place in resp.places:
-            if place.id in stations:
+            if place.id in seen:
                 continue
             here = (place.location.latitude, place.location.longitude)
             idx = min(range(lo, hi), key=lambda j: haversine_mi(here, pts[j]))
             off_route = haversine_mi(here, pts[idx])
             if 2 * off_route > max_detour_mi:
                 continue
-            stations[place.id] = _station_from_place(place, cumulative[idx], off_route)
+            seen.add(place.id)
+            if state := _state_of(place.formatted_address):
+                states[state] += 1
+            station = _station_from_place(place, cumulative[idx], off_route, fuel)
+            if station is not None:
+                stations[place.id] = station
+            else:
+                unpriced[place.id] = _make_station(
+                    place, cumulative[idx], off_route, 0.0, "estimated", None
+                )
 
-    return sorted(stations.values(), key=lambda s: s.mile_marker)
+    by_mile = lambda s: s.mile_marker  # noqa: E731
+    return StationList(
+        sorted(stations.values(), key=by_mile),
+        sorted(unpriced.values(), key=by_mile),
+        states,
+    )
 
 
 def parse_ev_price(text: str | None) -> float | None:
@@ -602,24 +688,26 @@ async def find_corridor_stations(req: OptimizeRequest, c: Candidate) -> list[Sta
     detour = req.options.max_detour_mi
     if req.vehicle.type == "ev":
         return await find_ev_stations(c, detour)
-    return await find_gas_stations(c, detour)
+    return await find_gas_stations(c, detour, req.vehicle.fuel)
 
 
 async def find_corridor_stations_for_routes(
     req: OptimizeRequest, candidates: list[Candidate]
 ) -> dict[str, list[Station]]:
-    """Stations for every candidate, searched concurrently. Routes the starting
-    fuel covers need no stop (plan_stops always drives straight to the
-    destination when it can), so they are not searched at all."""
-    stations: dict[str, list[Station]] = {c.tag: [] for c in candidates}
-    todo = [c for c in candidates if needs_stop(req, c)]
-    if not todo:
-        return stations
+    """Stations for every candidate, searched concurrently.
+
+    EV routes the starting charge covers need no stop (plan_stops always drives
+    straight to the destination when it can) and are priced at a flat rate, so
+    they are not searched at all. Gas routes are always searched, even with no
+    stop needed: the stations found price the trip (see reference_price)."""
+    stations: dict[str, list[Station]] = {c.tag: StationList() for c in candidates}
     detour = req.options.max_detour_mi
     if req.vehicle.type == "ev":
+        todo = [c for c in candidates if needs_stop(req, c)]
         found = await asyncio.gather(*(find_ev_stations(c, detour) for c in todo))
     else:
-        found = await find_gas_stations_for_routes(todo, detour)
+        todo = candidates
+        found = await find_gas_stations_for_routes(todo, detour, req.vehicle.fuel)
     stations.update({c.tag: s for c, s in zip(todo, found)})
     return stations
 
@@ -635,6 +723,7 @@ def needs_stop(req: OptimizeRequest, c: Candidate) -> bool:
     fuel = full * req.options.start_fuel_pct / 100
     reserve = full * req.options.reserve_pct / 100
     return c.distance_mi > fuel - reserve
+
 
 def plan_stops(
     req: OptimizeRequest, c: Candidate, stations: list[Station]
@@ -719,21 +808,90 @@ def plan_stops(
                 detour_mi=s.detour_mi,
                 detour_min=s.detour_min,
                 price_source=s.source,  # type: ignore[arg-type]
+                price_updated_at=s.updated_at,
             )
         )
     return stops
 
 
-def energy_cost(v: VehicleInput, distance_mi: float, stops: list[Stop]) -> float:
+def energy_cost(
+    v: VehicleInput, distance_mi: float, stops: list[Stop], fallback_price: float | None = None
+) -> float:
     """Value the energy *consumed* at the average price actually paid (weighted by
     amount bought), so the starting tank is priced like the rest and routes stay
-    comparable. A trip with no stops has no price to go on, so it uses the flat
-    default."""
+    comparable. A trip with no stops has no paid price, so it uses
+    `fallback_price` (required for gas and diesel; EVs default to the flat
+    estimate)."""
     bought = sum(s.amount for s in stops)
     if bought <= 0:
-        return derive_energy_cost(distance_mi, v)
+        return derive_energy_cost(distance_mi, v, fallback_price)
     per_mile = (v.battery_kwh / v.range_mi) if v.type == "ev" else (1 / v.mpg)
     return round(distance_mi * per_mile * sum(s.cost for s in stops) / bought, 2)
+
+
+@dataclass
+class ReferencePrice:
+    """A price to use when there is no price paid on the route to go on."""
+
+    price: float  # $/gal
+    basis: str  # "station_median" | "eia"
+    detail: str  # reads after "the ...", e.g. "median of 12 nearby stations"
+
+
+async def reference_price(fuel: str, stations: StationList) -> ReferencePrice | None:
+    """Best available stand-in price for `fuel` near this route, in order:
+    the median of at least MIN_STATIONS_FOR_MEDIAN priced stations on the route,
+    then the EIA average (the route's state, its region, then national), then a
+    median of fewer stations. None if there is nothing to go on."""
+    prices = [s.price for s in stations]
+
+    def median() -> ReferencePrice:
+        n = len(prices)
+        what = f"{n} nearby station{'s' if n != 1 else ''}"
+        return ReferencePrice(round(statistics.median(prices), 3), "station_median", f"median of {what}")
+
+    if len(prices) >= MIN_STATIONS_FOR_MEDIAN:
+        return median()
+    state = stations.states.most_common(1)[0][0] if stations.states else None
+    found = await eia.client.latest_async(fuel, state)
+    if found:
+        where = found.area if found.scope != "region" else f"{found.area} region"
+        return ReferencePrice(found.price, "eia", f"{where} average (EIA, week of {found.period})")
+    return median() if prices else None
+
+
+def _per_gal(price: float) -> str:
+    return f"${price:.2f}/gal"
+
+
+async def _plan_route(
+    req: OptimizeRequest, c: Candidate, found: list[Station]
+) -> tuple[list[Stop], str | None]:
+    """Plan stops from priced stations. If that is infeasible only because
+    stations without a published price were skipped, retry with those priced at
+    the reference price; the stops that use them stay marked "estimated" and the
+    route gets a note."""
+    try:
+        return plan_stops(req, c, found), None
+    except OptimizationError as exc:
+        unpriced = getattr(found, "unpriced", [])
+        if exc.code != "no_feasible_route" or not unpriced:
+            raise
+        ref = await reference_price(req.vehicle.fuel, found)  # type: ignore[arg-type]
+        if ref is None:
+            raise
+        guessed = [replace(s, price=ref.price, source="estimated", updated_at=None) for s in unpriced]
+        try:
+            stops = plan_stops(req, c, sorted([*found, *guessed], key=lambda s: s.mile_marker))
+        except OptimizationError:
+            raise exc from None  # report the original, priced-stations failure
+        keys = {(s.name, s.mile_marker) for s in guessed}
+        if not any((s.name, s.mile_marker) in keys for s in stops):
+            return stops, None
+        return stops, (
+            f"Some stops are at stations that don't list a {req.vehicle.fuel} price, "
+            f"so they are estimated at {_per_gal(ref.price)}, the {ref.detail}."
+        )
 
 
 # ---------------------------------------------------------------- pipeline
@@ -747,19 +905,40 @@ async def optimize(req: OptimizeRequest, report: ProgressFn) -> OptimizeResult:
     stations = await find_corridor_stations_for_routes(req, candidates)
 
     report("optimizing", 0.7)
+    v = req.vehicle
     routes: list[RouteResult] = []
     infeasible: list[OptimizationError] = []
     for c in candidates:
         try:
-            stops = plan_stops(req, c, stations[c.tag])
+            stops, note = await _plan_route(req, c, stations[c.tag])
+            if stops:
+                energy = energy_cost(v, c.distance_mi, stops)
+            elif v.type == "ev":
+                energy = derive_energy_cost(c.distance_mi, v)
+                note = (
+                    f"No charging stop needed. Chargers list no reliable prices, so this "
+                    f"uses a typical ${STUB_EV_PRICE:.2f}/kWh."
+                )
+            else:
+                ref = await reference_price(v.fuel, stations[c.tag])  # type: ignore[arg-type]
+                if ref is None:
+                    raise OptimizationError(
+                        "no_price_data",
+                        f"No {v.fuel} prices were found along this route, and no average "
+                        "price is available. Try again later.",
+                    )
+                energy = derive_energy_cost(c.distance_mi, v, ref.price)
+                note = (
+                    f"No fuel stop needed. Priced at {_per_gal(ref.price)}, "
+                    f"the {ref.detail}."
+                )
         except OptimizationError as exc:
             # One route with no usable stations (e.g. a remote highway) shouldn't
             # sink the others; the run only fails if no route works.
-            if exc.code != "no_feasible_route":
+            if exc.code not in ("no_feasible_route", "no_price_data"):
                 raise
             infeasible.append(exc)
             continue
-        energy = energy_cost(req.vehicle, c.distance_mi, stops)
         routes.append(
             RouteResult(
                 id=f"route-{c.tag}",
@@ -776,6 +955,7 @@ async def optimize(req: OptimizeRequest, report: ProgressFn) -> OptimizeResult:
                 polyline=encode_polyline(c.points),
                 stops=stops,
                 tolls=c.tolls,
+                price_note=note,
             )
         )
 

@@ -18,9 +18,13 @@ from tests import factories as f
 
 @pytest.mark.unit
 class TestDeriveEnergyCost:
-    def test_gas_uses_mpg_and_stub_price(self):
+    def test_gas_uses_mpg_and_the_given_price(self):
         # 300 mi / 30 mpg = 10 gal * $3.45
-        assert optimizer.derive_energy_cost(300, f.gas_vehicle(mpg=30)) == 34.5
+        assert optimizer.derive_energy_cost(300, f.gas_vehicle(mpg=30), 3.45) == 34.5
+
+    def test_gas_has_no_built_in_default_price(self):
+        with pytest.raises(ValueError):
+            optimizer.derive_energy_cost(300, f.gas_vehicle(mpg=30))
 
     def test_ev_uses_kwh_per_mile_and_stub_price(self):
         # 75 kWh / 300 mi = 0.25 kWh/mi; 300 mi = 75 kWh * $0.42
@@ -28,18 +32,18 @@ class TestDeriveEnergyCost:
 
     def test_hybrid_is_priced_like_gas(self):
         hybrid = f.gas_vehicle(mpg=50).model_copy(update={"type": "hybrid"})
-        assert optimizer.derive_energy_cost(100, hybrid) == round(100 / 50 * 3.45, 2)
+        assert optimizer.derive_energy_cost(100, hybrid, 3.45) == round(100 / 50 * 3.45, 2)
 
     def test_zero_distance_is_free(self):
-        assert optimizer.derive_energy_cost(0, f.gas_vehicle()) == 0
+        assert optimizer.derive_energy_cost(0, f.gas_vehicle(), 3.45) == 0
 
     def test_rounds_to_cents(self):
-        cost = optimizer.derive_energy_cost(10, f.gas_vehicle(mpg=33))
+        cost = optimizer.derive_energy_cost(10, f.gas_vehicle(mpg=33), 3.45)
         assert cost == round(cost, 2)
 
     def test_worse_mpg_costs_more(self):
-        thirsty = optimizer.derive_energy_cost(100, f.gas_vehicle(mpg=15))
-        frugal = optimizer.derive_energy_cost(100, f.gas_vehicle(mpg=45))
+        thirsty = optimizer.derive_energy_cost(100, f.gas_vehicle(mpg=15), 3.45)
+        frugal = optimizer.derive_energy_cost(100, f.gas_vehicle(mpg=45), 3.45)
         assert thirsty > frugal
 
 

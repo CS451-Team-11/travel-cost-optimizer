@@ -25,6 +25,6 @@ npm run dev            # http://localhost:5173
 - `src/Pages/` screens: Login, Dashboard, TripDetails (locations, stops, detour, travelers), Vehicle (catalog or manual entry), Results (map, routes, stops), CostSplit.
 - `src/AppState.tsx` app-wide state: signed-in user, saved trips (loaded from the API) and the trip being planned.
 - `src/lib/api.ts` auth, saved trips, join codes and cost-split calls; `src/lib/optimizeApi.ts` starts and polls the route optimization job.
-- `src/lib/vehicleService.ts` + `src/mockData.ts` the current (mock) vehicle catalog.
+- `src/hooks/useVehicleLookup.ts` + `src/lib/vehicleService.ts` drive the vehicle screen from the backend’s fueleconomy.gov catalog (`/api/v1/vehicles`); `src/lib/api.ts` has the calls.
 
 The login token is kept in `localStorage`; saved trips live on the server.
