@@ -198,9 +198,12 @@ export function CostSplitScreen() {
                         >
                           {m.isOwner
                             ? "Your share"
-                            : m.owedCents === 0
-                              ? "Paid"
-                              : `Owes ${money(m.owedCents)}`}
+                            : m.paidCents > m.shareCents
+                              ? // the trip got cheaper after they paid
+                                `Paid · ${money(m.paidCents - m.shareCents)} back`
+                              : m.owedCents === 0
+                                ? "Paid"
+                                : `Owes ${money(m.owedCents)}`}
                         </div>
                       </div>
                       {isOwner && !m.isOwner && m.owedCents > 0 && (

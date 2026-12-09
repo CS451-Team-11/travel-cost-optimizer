@@ -79,6 +79,7 @@ function toRouteStops(route: ApiRoute): RouteStop[] {
       name: stop.name,
       lat: stop.lat,
       lng: stop.lng,
+      mileMarker: stop.mileMarker,
       location: `Mile ${Math.round(stop.mileMarker)}`,
       detail: [
         `$${stop.price.toFixed(stop.priceUnit === "kWh" ? 2 : 3)}/${stop.priceUnit}`,
@@ -112,7 +113,7 @@ export function toRouteOption(route: ApiRoute): RouteOption {
   }
 }
 
-function wait(ms: number, signal?: AbortSignal) {
+export function wait(ms: number, signal?: AbortSignal) {
   return new Promise<void>((resolve, reject) => {
     const abort = () => {
       window.clearTimeout(timer)

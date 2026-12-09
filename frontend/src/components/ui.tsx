@@ -7,7 +7,7 @@ import type {
 
 import { Link } from "react-router"
 
-type IconName = "arrow" | "bolt" | "car" | "check" | "chevron" | "clock" | "fuel" | "logout" | "map" | "people" | "pin" | "plus" | "road" | "swap" | "user"
+type IconName = "arrow" | "bed" | "bolt" | "car" | "check" | "chevron" | "clock" | "fuel" | "logout" | "map" | "people" | "pin" | "plus" | "road" | "sparkle" | "swap" | "user"
 
 export function Icon({
   name,
@@ -18,6 +18,12 @@ export function Icon({
 }) {
   const paths: Record<IconName, ReactNode> = {
     arrow: <path d="m9 18 6-6-6-6" />,
+    bed: (
+      <>
+        <path d="M3 20V6m18 14v-6a3 3 0 0 0-3-3H3m0 6h18" />
+        <circle cx="7.5" cy="9" r="1.5" />
+      </>
+    ),
     bolt: <path d="m13 2-9 12h7l-1 8 9-12h-7l1-8Z" />,
     car: (
       <>
@@ -69,6 +75,9 @@ export function Icon({
       <>
         <path d="M9 22 11 2M15 22 13 2M12 7v3m0 4v3" />
       </>
+    ),
+    sparkle: (
+      <path d="M12 3c.5 4 2 5.5 6 6-4 .5-5.5 2-6 6-.5-4-2-5.5-6-6 4-.5 5.5-2 6-6Zm7 11c.2 1.6.8 2.2 2.4 2.4-1.6.2-2.2.8-2.4 2.4-.2-1.6-.8-2.2-2.4-2.4 1.6-.2 2.2-.8 2.4-2.4Z" />
     ),
     swap: <path d="m7 7 3-3 3 3M10 4v13m7 0-3 3-3-3m3 3V7" />,
     user: (

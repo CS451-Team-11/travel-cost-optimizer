@@ -52,7 +52,7 @@ Starts Postgres, the API (applies migrations on start) and the built frontend at
 
 ## Tests and CI
 
-- Backend: `cd backend && ./venv/bin/pytest` (Google, NREL and the database are faked or use SQLite, so no keys are needed).
+- Backend: `cd backend && ./venv/bin/pytest` (needs `requirements-dev.txt` installed; Google, NREL and the database are faked or use SQLite, so no keys are needed).
 - Frontend: `cd frontend && npm test` (Vitest) and `npm run lint`.
 - GitHub Actions (`.github/workflows/ci.yml`) runs both suites and the frontend build on every push and pull request. After running `npm install` once locally, commit the updated `package-lock.json` so CI and Docker can switch to `npm ci`.
 
@@ -61,7 +61,7 @@ Starts Postgres, the API (applies migrations on start) and the built frontend at
 ```
 cd backend
 python3 -m venv venv
-./venv/bin/pip install -r requirements.txt
+./venv/bin/pip install -r requirements-dev.txt   # app + test deps; use requirements.txt for app only
 cp .env.example .env   # then set MAPS_API_KEY (see API keys above)
 ./venv/bin/alembic upgrade head
 ./venv/bin/uvicorn app.main:app --reload --port 8000

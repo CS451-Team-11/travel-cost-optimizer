@@ -151,3 +151,69 @@ class TestTripsAndSplit:
         client.post("/api/v1/trips/join", json={"code": trip["joinCode"]}, headers=b)
         assert client.delete(f"/api/v1/trips/{trip['id']}", headers=b).status_code == 403
         assert client.delete(f"/api/v1/trips/{trip['id']}", headers=a).status_code == 204
+
+
+def with_total(total: float, **extra) -> dict:
+    """PLAN recalculated (e.g. after adding a stop) as a single route costing `total`."""
+    return {**PLAN, "selectedRouteId": "route-0", "routes": [{"id": "route-0", "totalCost": total}], **extra}
+
+
+@pytest.mark.integration
+class TestUpdateTrip:
+    def make_shared_trip(self, client):
+        a, b, c = (signup(client, f"{n}@x.com", n) for n in "abc")
+        trip = client.post("/api/v1/trips", json={"plan": PLAN}, headers=a).json()
+        for h in (b, c):
+            client.post("/api/v1/trips/join", json={"code": trip["joinCode"]}, headers=h)
+        return trip, a, b, c
+
+    def test_owner_replaces_the_plan_and_the_split_follows(self, client):
+        trip, a, b, _ = self.make_shared_trip(client)
+        plan = with_total(120.0, trip={"waypoints": [{"id": "p1", "label": "Oak Park"}]})
+
+        r = client.put(f"/api/v1/trips/{trip['id']}", json={"plan": plan}, headers=a)
+
+        assert r.status_code == 200, r.text
+        assert r.json()["plan"]["trip"]["waypoints"][0]["label"] == "Oak Park"
+        assert r.json()["name"] == trip["name"] and r.json()["joinCode"] == trip["joinCode"]
+        assert len(r.json()["members"]) == 3  # members are kept
+        split = client.get(f"/api/v1/trips/{trip['id']}/split", headers=b).json()
+        assert split["totalCents"] == 12000 and split["routeId"] == "route-0"
+
+    def test_members_and_outsiders_cannot_change_it(self, client):
+        trip, _, b, _ = self.make_shared_trip(client)
+        outsider = signup(client, "z@x.com")
+        body = {"plan": with_total(10.0)}
+        assert client.put(f"/api/v1/trips/{trip['id']}", json=body, headers=b).status_code == 403
+        assert client.put(f"/api/v1/trips/{trip['id']}", json=body, headers=outsider).status_code == 404
+        assert client.put(f"/api/v1/trips/{trip['id']}", json=body).status_code == 401
+
+    def test_plan_without_routes_is_rejected(self, client):
+        trip, a, _, _ = self.make_shared_trip(client)
+        r = client.put(f"/api/v1/trips/{trip['id']}", json={"plan": {**PLAN, "routes": []}}, headers=a)
+        assert r.status_code == 422
+
+    def test_after_a_payment_a_costlier_trip_means_owing_the_difference(self, client):
+        trip, a, b, _ = self.make_shared_trip(client)
+        client.post(f"/api/v1/trips/{trip['id']}/payments", json={}, headers=b)  # pays 3000
+
+        client.put(f"/api/v1/trips/{trip['id']}", json={"plan": with_total(120.0)}, headers=a)
+
+        split = client.get(f"/api/v1/trips/{trip['id']}/split", headers=b).json()
+        by_name = {m["name"]: m for m in split["members"]}
+        assert by_name["b"]["paidCents"] == 3000
+        assert by_name["b"]["owedCents"] == 1000  # new share 4000
+
+    def test_after_a_payment_a_cheaper_trip_means_a_refund(self, client):
+        trip, a, b, _ = self.make_shared_trip(client)
+        client.post(f"/api/v1/trips/{trip['id']}/payments", json={}, headers=b)  # pays 3000
+
+        client.put(f"/api/v1/trips/{trip['id']}", json={"plan": with_total(60.0)}, headers=a)
+
+        split = client.get(f"/api/v1/trips/{trip['id']}/split", headers=b).json()
+        by_name = {m["name"]: m for m in split["members"]}
+        assert by_name["b"]["shareCents"] == 2000 and by_name["b"]["owedCents"] == 0
+        ids = {m["name"]: m["userId"] for m in split["members"]}
+        # b overpaid by 1000; debt simplification may route it through c, who still owes
+        assert sum(t["amountCents"] for t in split["transfers"] if t["toId"] == ids["b"]) == 1000
+        assert not any(t["fromId"] == ids["b"] for t in split["transfers"])

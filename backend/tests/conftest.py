@@ -19,7 +19,7 @@ from app.core.config import settings  # noqa: E402
 # app.main refuses to start without a key; tests never call Google, so any value works.
 settings.maps_api_key = settings.maps_api_key or "test-key"
 
-from app.services import optimizer  # noqa: E402
+from app.services import optimizer, recommender  # noqa: E402
 from tests import factories  # noqa: E402
 
 
@@ -46,6 +46,14 @@ def fake_nrel(monkeypatch):
 
 
 @pytest.fixture
+def fake_claude(monkeypatch):
+    """Script the recommender's Claude replies with `fake_claude.replies = [...]`."""
+    fake = factories.FakeClaude()
+    monkeypatch.setattr(recommender, "get_client", lambda: fake)
+    return fake
+
+
+@pytest.fixture
 def no_delay(monkeypatch):
     """optimize() sleeps ~2.4s to simulate provider latency; skip that."""
     real_sleep = asyncio.sleep
@@ -60,5 +68,7 @@ def no_delay(monkeypatch):
 def fresh_places_state():
     """The Places cache and rate limiter are module-level; keep tests independent."""
     optimizer._clear_places_state()
+    recommender._clear_cache()
     yield
     optimizer._clear_places_state()
+    recommender._clear_cache()
