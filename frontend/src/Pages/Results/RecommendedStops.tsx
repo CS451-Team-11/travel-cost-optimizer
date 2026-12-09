@@ -3,6 +3,7 @@ import { Button, Card, Icon, SectionTitle, TextField } from "../../components/ui
 import {
   CATEGORY_LABELS,
   recommendStops,
+  type Recommendation,
   type RecommendCategory,
   type RecommendResult,
 } from "../../lib/recommendApi"
@@ -22,21 +23,31 @@ function formatHoursIn(hours: number) {
   return `~${hours.toFixed(1)} h in`
 }
 
+/** How (and whether) the user can add a suggestion to their trip. */
+export interface AddToTrip {
+  onAdd?: (rec: Recommendation) => void // missing: this user can't change the trip
+  addedIds: string[] // place ids already in the trip as waypoints
+  blockedReason?: string // e.g. the trip already has the maximum number of stops
+  notice?: string // what adding a stop will do to the trip
+}
+
 /**
- * AI-suggested stops for the selected route. Results live only on this
+ * AI-suggested stops for the selected route. Suggestions live only on this
  * screen (they aren't saved with the trip); the parent holds them so the map
- * can show them too.
+ * can show them too. A suggestion the user adds becomes a trip waypoint.
  */
 export function RecommendedStops({
   route,
   trip,
   result,
   onResult,
+  add,
 }: {
   route: RouteOption
   trip: TripDetails
   result: RecommendResult | null
   onResult: (result: RecommendResult | null) => void
+  add: AddToTrip
 }) {
   const [categories, setCategories] = useState<RecommendCategory[]>(() =>
     route.durationMinutes > OVERNIGHT_AFTER_MIN
@@ -97,7 +108,7 @@ export function RecommendedStops({
       </div>
 
       {result ? (
-        <RecommendationList result={result} onReset={() => onResult(null)} />
+        <RecommendationList result={result} add={add} onReset={() => onResult(null)} />
       ) : loading ? (
         <div className="mt-4 rounded-2xl border border-dashed border-border p-6 text-center">
           <Icon name="sparkle" className="mx-auto size-7 text-violet-500" />
@@ -166,14 +177,27 @@ export function RecommendedStops({
 
 function RecommendationList({
   result,
+  add,
   onReset,
 }: {
   result: RecommendResult
+  add: AddToTrip
   onReset: () => void
 }) {
   return (
     <div className="mt-4">
       {result.summary && <p className="text-sm text-muted-foreground">{result.summary}</p>}
+      {add.onAdd ? (
+        (add.blockedReason || add.notice) && (
+          <p className="mt-3 rounded-xl bg-muted px-3 py-2 text-xs text-muted-foreground">
+            {add.blockedReason || add.notice}
+          </p>
+        )
+      ) : (
+        <p className="mt-3 rounded-xl bg-muted px-3 py-2 text-xs text-muted-foreground">
+          Only the driver can add stops to this trip.
+        </p>
+      )}
       <div className="mt-4 max-h-[32rem] space-y-3 overflow-y-auto pr-1">
         {result.recommendations.map((rec) => (
           <div key={rec.id} className="flex gap-3 rounded-xl border border-border p-3.5">
@@ -202,6 +226,13 @@ function RecommendationList({
                   .filter(Boolean)
                   .join(" · ")}
               </span>
+              {add.onAdd && (
+                <AddButton
+                  added={add.addedIds.includes(rec.id)}
+                  blocked={Boolean(add.blockedReason)}
+                  onAdd={() => add.onAdd?.(rec)}
+                />
+              )}
             </span>
           </div>
         ))}
@@ -213,5 +244,34 @@ function RecommendationList({
         Change preferences
       </Button>
     </div>
+  )
+}
+
+function AddButton({
+  added,
+  blocked,
+  onAdd,
+}: {
+  added: boolean
+  blocked: boolean
+  onAdd: () => void
+}) {
+  if (added)
+    return (
+      <span className="mt-2 inline-flex items-center gap-1 text-xs font-bold text-emerald-600">
+        <Icon name="check" className="size-3.5" />
+        In your trip
+      </span>
+    )
+  return (
+    <Button
+      variant="secondary"
+      className="mt-2 min-h-8 px-3 py-1 text-xs"
+      disabled={blocked}
+      onClick={onAdd}
+    >
+      <Icon name="plus" className="size-3.5" />
+      Add to trip
+    </Button>
   )
 }

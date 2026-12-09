@@ -16,6 +16,7 @@ from app.schemas.trip import (
     TransferOut,
     TripCreate,
     TripOut,
+    TripUpdate,
 )
 from app.services.splits import Settlement, build_trip_split, dollars_to_cents
 
@@ -153,6 +154,24 @@ def join_trip(
 @router.get("/{trip_id}", response_model=TripOut)
 def get_trip(trip_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     return _trip_out(db, _accessible_trip(db, trip_id, user), user)
+
+
+@router.put("/{trip_id}", response_model=TripOut)
+def update_trip(
+    trip_id: int,
+    body: TripUpdate,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Replace the saved plan (owner only). Recorded payments are kept; the split
+    is recomputed from the new total, so a member may owe more or be refunded."""
+    trip = _accessible_trip(db, trip_id, user)
+    if trip.owner_id != user.id:
+        raise HTTPException(status_code=403, detail="Only the driver can change this trip.")
+    trip.plan = body.plan
+    db.commit()
+    db.refresh(trip)
+    return _trip_out(db, trip, user)
 
 
 @router.delete("/{trip_id}", status_code=204)

@@ -62,6 +62,8 @@ interface AppStateValue {
   selectRoute: (id: RouteId) => void
   setRoutes: (routes: RouteOption[], selectedRouteId: RouteId) => void
   savePlan: (routes: RouteOption[]) => Promise<TripPlan | null>
+  // Owner only: store a saved plan's new trip/routes on the server.
+  saveChanges: (plan: TripPlan) => Promise<TripPlan>
   clearNotice: () => void
 }
 
@@ -164,6 +166,12 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         actions.replacePlan(plan)
         setNotice(`You joined “${plan.name}”.`)
         return plan
+      },
+      saveChanges: async (plan) => {
+        const saved = await api.updateTrip(plan.id, plan)
+        actions.replacePlan(saved)
+        setNotice("Your trip was updated.")
+        return saved
       },
       savePlan: async (routes) => {
         if (!routes.length) return null

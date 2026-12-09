@@ -1,23 +1,32 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Navigate, useNavigate, useParams } from "react-router"
 import { useAppState } from "../../AppState"
 import { Button, Card, Icon, Title } from "../../components/ui"
 import { Page, WizardShell } from "../../components/Layout"
 import { optimizeTrip, type OptimizeProgress } from "../../lib/optimizeApi"
-import type { RecommendResult } from "../../lib/recommendApi"
+import type { Recommendation, RecommendResult } from "../../lib/recommendApi"
 import { vehicleLabel } from "../../lib/format"
-import type { RouteId } from "../../types"
+import { insertWaypoint, MAX_WAYPOINTS } from "../../lib/waypoints"
+import type { RouteId, Waypoint } from "../../types"
 import { CostBreakdown } from "./CostBreakdown"
 import { CostSummary } from "./CostSummary"
-import { RecommendedStops } from "./RecommendedStops"
+import { RecommendedStops, type AddToTrip } from "./RecommendedStops"
 import { RouteMap } from "./RouteMap"
 import { RouteOptionPicker } from "./RouteOptionPicker"
 import { StopsList } from "./StopsList"
 
 export function ResultsScreen() {
   const { planId } = useParams()
-  const { plans, plansLoaded, draft, selectRoute, setRoutes, savePlan } =
-    useAppState()
+  const {
+    plans,
+    plansLoaded,
+    draft,
+    selectRoute,
+    setRoutes,
+    savePlan,
+    updateTrip,
+    saveChanges,
+  } = useAppState()
   const navigate = useNavigate()
   const saved = Boolean(planId)
   const plan = saved ? (plans.find((item) => item.id === planId) ?? null) : draft
@@ -29,11 +38,15 @@ export function ResultsScreen() {
   const [attempt, setAttempt] = useState(0)
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState("")
-  // AI stop suggestions for one route; shown on this screen only, never saved.
-  const [suggestions, setSuggestions] = useState<{
-    routeId: RouteId
-    result: RecommendResult
-  } | null>(null)
+  // AI stop suggestions; shown on this screen only, never saved. They're kept
+  // when the user adds one of them (so they can add another) and cleared when
+  // they pick a different route.
+  const [suggestions, setSuggestions] = useState<RecommendResult | null>(null)
+  // Recalculating a saved trip after its stops change (owner only).
+  const [editing, setEditing] = useState<OptimizeProgress | null>(null)
+  const [editError, setEditError] = useState("")
+  const editController = useRef<AbortController | null>(null)
+  useEffect(() => () => editController.current?.abort(), [])
 
   const { trip: draftTrip, vehicle: draftVehicle } = draft
   const needsCalculation = !saved && routes.length === 0
@@ -136,11 +149,109 @@ export function ResultsScreen() {
     )
   }
   const routeNumber = routes.indexOf(route) + 1
-  const chooseRoute = (id: RouteId) =>
-    saved ? setSavedRouteId(id) : selectRoute(id)
+  const chooseRoute = (id: RouteId) => {
+    if (id !== route.id) setSuggestions(null)
+    if (saved) setSavedRouteId(id)
+    else selectRoute(id)
+  }
   const isEv = vehicle.specs.type === "ev"
-  const routeSuggestions =
-    suggestions?.routeId === route.id ? suggestions.result : null
+  const specs = vehicle.specs
+  const waypoints = trip.waypoints ?? []
+  // The driver owns a saved trip; anyone can change their own unsaved draft.
+  const canEdit = !saved || Boolean(plan.isOwner)
+
+  /**
+   * Changes the trip's stops and recalculates the routes. A draft clears its
+   * routes and the effect above recalculates it. A saved trip is recalculated
+   * here and only saved once that succeeds, so a failure leaves it unchanged.
+   */
+  const changeWaypoints = async (next: Waypoint[]) => {
+    const nextTrip = { ...trip, waypoints: next }
+    if (!saved) {
+      updateTrip(nextTrip)
+      return
+    }
+    editController.current?.abort()
+    const controller = new AbortController()
+    editController.current = controller
+    setEditError("")
+    setEditing({ stage: "queued", progress: 0 })
+    try {
+      const result = await optimizeTrip(originPoint, destinationPoint, specs, {
+        signal: controller.signal,
+        onProgress: setEditing,
+        waypoints: next,
+        maxDetourMi: trip.maxDetourMi,
+      })
+      await saveChanges({
+        ...plan,
+        trip: nextTrip,
+        routes: result.routes,
+        selectedRouteId: result.recommendedRouteId,
+      })
+      setSavedRouteId(null)
+    } catch (error) {
+      if (controller.signal.aborted) return
+      setEditError(
+        error instanceof Error
+          ? `Your trip wasn’t changed: ${error.message}`
+          : "Your trip wasn’t changed. Something went wrong.",
+      )
+    } finally {
+      if (!controller.signal.aborted) setEditing(null)
+    }
+  }
+
+  const addSuggestion = (rec: Recommendation) =>
+    changeWaypoints(
+      insertWaypoint(
+        waypoints,
+        {
+          id: rec.id,
+          label: rec.address ? `${rec.name}, ${rec.address}` : rec.name,
+          lat: rec.lat,
+          lng: rec.lng,
+        },
+        route.polyline,
+      ),
+    )
+
+  const removeWaypoint = (index: number) => {
+    const name = waypoints[index].label.split(",")[0]
+    if (saved && !window.confirm(`Remove ${name} from this trip? The route will be recalculated.`))
+      return
+    changeWaypoints(waypoints.filter((_, i) => i !== index))
+  }
+
+  const sharedWithOthers = saved && (plan.members?.length ?? 0) > 1
+  const addToTrip: AddToTrip = {
+    onAdd: canEdit ? addSuggestion : undefined,
+    addedIds: waypoints.map((w) => w.id),
+    blockedReason:
+      waypoints.length >= MAX_WAYPOINTS
+        ? `Your trip already has ${MAX_WAYPOINTS} stops, the most it can have.`
+        : undefined,
+    notice: [
+      routes.length > 1
+        ? "Adding a stop recalculates your trip as a single route, since alternatives aren’t available with stops."
+        : "Adding a stop recalculates your route and fuel stops.",
+      sharedWithOthers ? "Everyone’s share of the cost will update." : "",
+    ]
+      .filter(Boolean)
+      .join(" "),
+  }
+
+  if (editing)
+    return (
+      <Page>
+        <CalculationStatus
+          progress={editing}
+          failure=""
+          onRetry={() => {}}
+          onBack={() => {}}
+        />
+      </Page>
+    )
   const content = (
     <>
       <div className="mb-7 flex flex-col gap-5 md:flex-row md:items-end md:justify-between">
@@ -155,10 +266,30 @@ export function ResultsScreen() {
             {vehicleLabel(vehicle)} · {trip.passengers}{" "}
             {trip.passengers === 1 ? "passenger" : "passengers"}
           </p>
-          {!!trip.waypoints?.length && (
-            <p className="mt-1 text-sm text-muted-foreground">
-              Via {trip.waypoints.map((w) => w.label.split(",")[0]).join(" → ")}
-            </p>
+          {waypoints.length > 0 && (
+            <div className="mt-2 flex flex-wrap items-center gap-1.5 text-sm text-muted-foreground">
+              <span>Via</span>
+              {waypoints.map((w, index) => (
+                <span
+                  key={w.id}
+                  className="inline-flex items-center gap-1 rounded-full bg-muted py-0.5 pl-2.5 pr-1.5 text-xs font-semibold text-foreground"
+                >
+                  {w.label.split(",")[0]}
+                  {canEdit ? (
+                    <button
+                      type="button"
+                      aria-label={`Remove ${w.label.split(",")[0]}`}
+                      onClick={() => removeWaypoint(index)}
+                      className="flex size-4 items-center justify-center rounded-full text-muted-foreground hover:bg-rose-100 hover:text-rose-600"
+                    >
+                      ×
+                    </button>
+                  ) : (
+                    <span className="w-1" />
+                  )}
+                </span>
+              ))}
+            </div>
           )}
         </div>
         <div className="flex flex-col gap-2 sm:flex-row">
@@ -212,6 +343,11 @@ export function ResultsScreen() {
           {saveError}
         </p>
       )}
+      {editError && (
+        <p role="alert" className="mb-4 text-sm font-semibold text-rose-600">
+          {editError}
+        </p>
+      )}
 
       <RouteOptionPicker
         routes={routes}
@@ -228,7 +364,7 @@ export function ResultsScreen() {
             destinationLabel={trip.destinationLabel}
             polyline={route.polyline}
             stops={route.stops}
-            recommendations={routeSuggestions?.recommendations}
+            recommendations={suggestions?.recommendations}
           />
           <CostSummary
             route={route}
@@ -243,10 +379,9 @@ export function ResultsScreen() {
             key={route.id}
             route={route}
             trip={trip}
-            result={routeSuggestions}
-            onResult={(result) =>
-              setSuggestions(result ? { routeId: route.id, result } : null)
-            }
+            result={suggestions}
+            onResult={setSuggestions}
+            add={addToTrip}
           />
         </div>
       </div>
