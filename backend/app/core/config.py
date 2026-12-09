@@ -1,10 +1,15 @@
-from pydantic_settings import BaseSettings
+from typing import Annotated
+
+from pydantic import field_validator
+from pydantic_settings import BaseSettings, NoDecode
 
 
 class Settings(BaseSettings):
     app_name: str = "Roadtrip Planner"
     api_v1_prefix: str = "/api/v1"
-    cors_origins: list[str] = ["http://localhost:5173"]
+    # Allowed browser origins. Set CORS_ORIGINS to a JSON array or a plain
+    # comma-separated list, e.g. https://app.example.com,http://localhost:5173
+    cors_origins: Annotated[list[str], NoDecode] = ["http://localhost:5173"]
     database_url: str = "postgresql+psycopg://postgres:postgres@localhost:5432/roadtrip_planner"
     jwt_secret: str = "dev-only-change-me"  # set a long random JWT_SECRET in production
     access_token_minutes: int = 60 * 24 * 7
@@ -29,6 +34,18 @@ class Settings(BaseSettings):
     eia_base_url: str = "https://api.eia.gov/v2"
     eia_timeout_s: float = 10.0
     eia_cache_ttl_s: int = 6 * 60 * 60
+
+    @field_validator("cors_origins", mode="before")
+    @classmethod
+    def _parse_cors_origins(cls, v):
+        if isinstance(v, str):
+            v = v.strip()
+            if v.startswith("["):
+                import json
+
+                return json.loads(v)
+            return [o.strip().rstrip("/") for o in v.split(",") if o.strip()]
+        return v
 
     class Config:
         env_file = ".env"
