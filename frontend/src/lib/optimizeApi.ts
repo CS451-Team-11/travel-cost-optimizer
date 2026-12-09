@@ -81,6 +81,7 @@ function toRouteStops(route: ApiRoute): RouteStop[] {
       name: stop.name,
       lat: stop.lat,
       lng: stop.lng,
+      mileMarker: stop.mileMarker,
       ...(stop.priceUpdatedAt
         ? { priceUpdatedAt: stop.priceUpdatedAt, priceSource: stop.priceSource }
         : {}),
@@ -121,7 +122,7 @@ export function toRouteOption(route: ApiRoute): RouteOption {
   }
 }
 
-function wait(ms: number, signal?: AbortSignal) {
+export function wait(ms: number, signal?: AbortSignal) {
   return new Promise<void>((resolve, reject) => {
     const abort = () => {
       window.clearTimeout(timer)

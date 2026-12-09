@@ -10,7 +10,9 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 from app.schemas.optimize import JobError, OptimizeJob, OptimizeRequest
+from app.schemas.recommend import RecommendJob, RecommendJobError, RecommendRequest
 from app.services.optimizer import OptimizationError, optimize
+from app.services.recommender import RecommendationError, recommend
 
 logger = logging.getLogger(__name__)
 
@@ -21,14 +23,17 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-class JobStore:
-    def __init__(self) -> None:
-        self._jobs: dict[str, OptimizeJob] = {}
+class JobStore[J: (OptimizeJob, RecommendJob)]:
+    """Jobs of one kind (optimization or recommendation), keyed by id."""
 
-    def create(self) -> OptimizeJob:
+    def __init__(self, model: type[J]) -> None:
+        self._model = model
+        self._jobs: dict[str, J] = {}
+
+    def create(self) -> J:
         self._prune()
         now = _now()
-        job = OptimizeJob(
+        job = self._model(
             id=uuid.uuid4().hex,
             status="queued",
             stage="queued",
@@ -39,7 +44,7 @@ class JobStore:
         self._jobs[job.id] = job
         return job
 
-    def get(self, job_id: str) -> OptimizeJob | None:
+    def get(self, job_id: str) -> J | None:
         return self._jobs.get(job_id)
 
     def update(self, job_id: str, **fields) -> None:
@@ -52,7 +57,8 @@ class JobStore:
             del self._jobs[job_id]
 
 
-store = JobStore()
+store = JobStore(OptimizeJob)
+recommend_store = JobStore(RecommendJob)
 
 
 async def run_job(job_id: str, req: OptimizeRequest) -> None:
@@ -78,3 +84,30 @@ async def run_job(job_id: str, req: OptimizeRequest) -> None:
         )
     else:
         store.update(job_id, status="succeeded", stage="done", progress=1, result=result)
+
+
+async def run_recommend_job(job_id: str, req: RecommendRequest) -> None:
+    recommend_store.update(job_id, status="running", stage="searching", progress=0.05)
+
+    def report(progress: float) -> None:
+        recommend_store.update(job_id, progress=progress)
+
+    try:
+        result = await recommend(req, report)
+    except RecommendationError as exc:
+        recommend_store.update(
+            job_id,
+            status="failed",
+            error=RecommendJobError(code=exc.code, message=exc.message),
+        )
+    except Exception:
+        logger.exception("Recommendation job %s crashed", job_id)
+        recommend_store.update(
+            job_id,
+            status="failed",
+            error=RecommendJobError(code="internal_error", message="Something went wrong."),
+        )
+    else:
+        recommend_store.update(
+            job_id, status="succeeded", stage="done", progress=1, result=result
+        )

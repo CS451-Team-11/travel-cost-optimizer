@@ -23,6 +23,10 @@ class TripCreate(CamelModel):
         return plan
 
 
+class TripUpdate(TripCreate):
+    """Replaces a saved trip's plan (e.g. after adding a stop and recalculating)."""
+
+
 class MemberOut(CamelModel):
     user_id: int
     name: str

@@ -173,6 +173,21 @@ export const listTrips = async () =>
 export const createTrip = async (plan: TripPlan) =>
   toPlan(await request<ApiTrip>("/trips", json({ plan })))
 
+// Owner only: replace the saved plan (e.g. after adding a stop and recalculating).
+export async function updateTrip(tripId: string, plan: TripPlan) {
+  // Keep server-provided fields (members, join code) out of the stored plan JSON.
+  const stored: TripPlan = { ...plan }
+  delete stored.isOwner
+  delete stored.joinCode
+  delete stored.members
+  return toPlan(
+    await request<ApiTrip>(`/trips/${tripId}`, {
+      method: "PUT",
+      body: JSON.stringify({ plan: stored }),
+    }),
+  )
+}
+
 export const joinTrip = async (code: string) =>
   toPlan(await request<ApiTrip>("/trips/join", json({ code })))
 

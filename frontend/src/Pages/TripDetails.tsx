@@ -5,9 +5,9 @@ import { Card, Button, Title, Icon, SelectField } from "../components/ui"
 import { PlaceAutocompleteField, type PlaceSelection } from "../components/PlaceAutocompleteField"
 import { useAppState } from "../AppState"
 import type { TripPlan } from "../types"
+import { MAX_WAYPOINTS } from "../lib/waypoints"
 
 
-const MAX_WAYPOINTS = 5
 const DETOUR_OPTIONS = [
   { value: "4", label: "Up to 4 miles (stay close to the route)" },
   { value: "8", label: "Up to 8 miles (recommended)" },

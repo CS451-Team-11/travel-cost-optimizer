@@ -99,6 +99,7 @@ export interface RouteStop {
   detail: string
   lat?: number
   lng?: number
+  mileMarker?: number // fuel/charging stops; missing on plans saved before it existed
   // For fuel and charging stops: when the station last reported its price.
   // Kept as a timestamp (not text) so its age is correct whenever it is viewed.
   priceUpdatedAt?: string
