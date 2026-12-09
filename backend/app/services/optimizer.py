@@ -64,7 +64,7 @@ STATION_SAMPLE_MI = 12  # spacing of search circles along the route
 STATION_RADIUS_MI = 8
 DETOUR_SPEED_MPH = 30
 PRICE_FRESH_HOURS = 48  # older Places prices still count, but as "estimated" (and show their age)
-MAX_CONCURRENT_SEARCHES = 8
+MAX_CONCURRENT_SEARCHES = 16
 # Places searches are cached by snapped search centre, so overlapping circles
 # (across alternative routes and repeat requests) cost one API call.
 PLACES_CACHE_TTL_S = 3600
