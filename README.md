@@ -1,5 +1,6 @@
 
-Full-stack app with a FastAPI backend and a React (Vite) frontend.
+Full-stack app with a FastAPI backend and a React (Vite) frontend. Deployed here:
+https://jolly-pond-05b0fd010.6.azurestaticapps.net/login
 
 ## Structure
 
