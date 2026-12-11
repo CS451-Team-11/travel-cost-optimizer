@@ -14,7 +14,7 @@ class Settings(BaseSettings):
     jwt_secret: str = "dev-only-change-me"  # set a long random JWT_SECRET in production
     access_token_minutes: int = 60 * 24 * 7
     maps_api_key: str = ""
-    places_requests_per_minute: int = 100  # keep below the SearchNearby per-minute quota
+    places_requests_per_minute: int = 400  # keep below the SearchNearby per-minute quota
     nrel_api_key: str = "DEMO_KEY"  # DEMO_KEY is heavily rate limited; request a real key
     nrel_base_url: str = "https://developer.nlr.gov/api/alt-fuel-stations/v1"
     # Optional: powers AI stop recommendations. Without it the rest of the app
